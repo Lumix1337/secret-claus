@@ -59,13 +59,16 @@ export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWis
   const { t, date, money, count } = useText();
   const reminderKey = 'santa.keep-open.' + room.id;
   const [reminderDismissed, setReminderDismissed] = useState(() => sessionStorage.getItem(reminderKey) === '1');
-  const players = room.participants.filter((player) => !player.deleted);
-  const ready = players.filter((player) => player.ready).length;
-  const ownReady = players.some((player) => player.id === playerId && player.ready);
-  const organizer = room.host && !room.outcome;
-  const canDraw = organizer && !room.drawn && players.length >= 3;
-  const allReceived = room.progress && room.progress.total > 0 && room.progress.received === room.progress.total;
-  const showReminder = organizer && allReceived && !reminderDismissed;
+  const { drawn, outcome, progress } = room;
+  const activePlayers = room.participants.filter((player) => !player.deleted);
+  const readyCount = activePlayers.filter((player) => player.ready).length;
+  const ownWishlistReady = activePlayers.some((player) => player.id === playerId && player.ready);
+  const canManage = room.host && !outcome;
+  const acceptsInvites = !drawn && !outcome;
+  const canDraw = canManage && !drawn && activePlayers.length >= 3;
+  const everyoneReceived = progress && progress.total > 0 && progress.received === progress.total;
+  const showFinishPrompt = canManage && everyoneReceived && !reminderDismissed;
+  const showAside = canManage || progress;
   const facts: [IconName, string, string][] = [
     ['gift', t('Бюджет подарка'), money(room)],
     ['calendar', t('Жеребьёвка'), date(room.drawAt, room.drawDay)],
@@ -79,10 +82,10 @@ export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWis
         <span className="stage">{t(gameStage(room))}</span>
         <h1>{room.title}</h1>
         <div className="hero-actions">
-          {room.drawn && room.outcome !== 'cancelled' && <Button tone="primary" data-action="view" data-value="gift" onClick={() => onView('gift')}>
+          {drawn && outcome !== 'cancelled' && <Button tone="primary" data-action="view" data-value="gift" onClick={() => onView('gift')}>
             <Icon name="mail" />{t('Мой конверт')}
           </Button>}
-          {!room.drawn && !room.outcome && <>
+          {acceptsInvites && <>
             {canDraw && <Button tone="primary" data-action="draw" onClick={onDraw}><Icon name="shuffle" />{t('Провести жеребьёвку')}</Button>}
             <Button tone={canDraw ? 'hero-secondary' : 'primary'} data-action="invite" onClick={onInvite}>
               <Icon name="link" />{t('Пригласить друзей')}
@@ -96,7 +99,7 @@ export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWis
         <span className="room-fact-icon"><Icon name={symbol} /></span><dt>{label}</dt><dd>{value}</dd>
       </div>)}
     </dl>
-    {showReminder && <section className="panel exchange-ready">
+    {showFinishPrompt && <section className="panel exchange-ready">
       <span className="room-wish-icon"><Icon name="check" /></span>
       <h2>{t('Все получили подарки. Завершить игру?')}</h2>
       <div className="page-actions">
@@ -107,26 +110,36 @@ export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWis
         }}>{t('Оставить открытой')}</Button>
       </div>
     </section>}
-    <div className={'room-grid' + (organizer || room.progress ? ' with-aside' : '')}>
+    <div className={'room-grid' + (showAside ? ' with-aside' : '')}>
       <div className="room-main">
-        {!room.outcome && <section className="panel room-wishlist">
+        {!outcome && <section className="panel room-wishlist">
           <span className="room-wish-icon"><Icon name="list" /></span>
-          <div><h2>{t('Мой вишлист')}</h2><p>{t(ownReady ? 'Вишлист заполнен' : 'Подскажите Санте, что вас порадует.')}</p></div>
-          <Button tone={ownReady ? 'secondary' : 'primary'} data-action="wishlist" disabled={busy} onClick={onWish}>
-            {t(ownReady ? 'Редактировать' : 'Заполнить')}
+          <div>
+            <h2>{t('Мой вишлист')}</h2>
+            <p>{t(ownWishlistReady ? 'Вишлист заполнен' : 'Подскажите Санте, что вас порадует.')}</p>
+          </div>
+          <Button tone={ownWishlistReady ? 'secondary' : 'primary'} data-action="wishlist" disabled={busy} onClick={onWish}>
+            {t(ownWishlistReady ? 'Редактировать' : 'Заполнить')}
           </Button>
         </section>}
         <section className="panel roster">
           <div className="section-head">
-            <div><h2>{t('Участники')} <span className="count">{count(players.length)}</span></h2>
-              <p>{t('Готовые вишлисты: {ready} из {total}', { ready: count(ready), total: count(players.length) })}</p>
+            <div>
+              <h2>{t('Участники')} <span className="count">{count(activePlayers.length)}</span></h2>
+              <p>{t('Готовые вишлисты: {ready} из {total}', { ready: count(readyCount), total: count(activePlayers.length) })}</p>
             </div>
             <Button tone="outline" data-action="view" data-value="profile" onClick={() => onView('profile')}>{t('Мой персонаж')}</Button>
           </div>
           <div className="people">{room.participants.map((player) => {
-            const role = player.deleted ? t('Покинул игру') : player.id === room.hostId
-              ? (player.id === playerId ? t('Вы') + ' · ' : '') + t('Организатор')
-              : t(player.id === playerId ? 'Вы' : 'Участник');
+            const isCurrentPlayer = player.id === playerId;
+            let role;
+            if (player.deleted) {
+              role = t('Покинул игру');
+            } else if (player.id === room.hostId) {
+              role = (isCurrentPlayer ? t('Вы') + ' · ' : '') + t('Организатор');
+            } else {
+              role = t(isCurrentPlayer ? 'Вы' : 'Участник');
+            }
             return <div className="person" key={player.id}>
               <div className="player-art">
                 <Avatar {...player.avatar} />
@@ -137,21 +150,21 @@ export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWis
           })}</div>
         </section>
       </div>
-      {(organizer || room.progress) && <aside className="room-aside">
-        {organizer && <section className="panel details">
+      {showAside && <aside className="room-aside">
+        {canManage && <section className="panel details">
           <h2>{t('Управление игрой')}</h2>
           <div className="detail-actions">
-            {!room.drawn && !canDraw && <p className="field-note">{t('Для жеребьёвки нужны хотя бы три игрока.')}</p>}
-            {!room.drawn && <Button tone="outline" data-action="exclusions" onClick={onExclusions}>
+            {!drawn && !canDraw && <p className="field-note">{t('Для жеребьёвки нужны хотя бы три игрока.')}</p>}
+            {!drawn && <Button tone="outline" data-action="exclusions" onClick={onExclusions}>
               {t('Исключения')}{room.exclusions.length ? ' · ' + count(room.exclusions.length) : ''}
             </Button>}
-            {room.drawn && !showReminder && <Button tone="primary" onClick={() => onOutcome('completed')}>{t('Завершить игру')}</Button>}
+            {drawn && !showFinishPrompt && <Button tone="primary" onClick={() => onOutcome('completed')}>{t('Завершить игру')}</Button>}
             <Button tone="danger" onClick={() => onOutcome('cancelled')}>{t('Отменить игру')}</Button>
           </div>
         </section>}
-        {room.progress && <section className="panel details progress"><h2>{t('Прогресс обмена')}</h2><dl>
-          <div><dt>{t('Куплено')}</dt><dd>{t('{done} из {total}', { done: count(room.progress.bought), total: count(room.progress.total) })}</dd></div>
-          <div><dt>{t('Получено')}</dt><dd>{t('{done} из {total}', { done: count(room.progress.received), total: count(room.progress.total) })}</dd></div>
+        {progress && <section className="panel details progress"><h2>{t('Прогресс обмена')}</h2><dl>
+          <div><dt>{t('Куплено')}</dt><dd>{t('{done} из {total}', { done: count(progress.bought), total: count(progress.total) })}</dd></div>
+          <div><dt>{t('Получено')}</dt><dd>{t('{done} из {total}', { done: count(progress.received), total: count(progress.total) })}</dd></div>
         </dl></section>}
       </aside>}
     </div>
