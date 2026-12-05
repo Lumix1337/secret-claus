@@ -1,4 +1,4 @@
-import { lazy, Suspense, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useLayoutEffect, useRef } from 'react';
 import { translate } from '../shared/i18n.ts';
 import { Locale, useText } from './locale';
 import { useAppearance } from './useAppearance';
@@ -32,58 +32,22 @@ function GoogleMark() {
 function SignIn({ game }: { game: Game }) {
   const { t } = useText();
   const { config, failure } = game.state;
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-
-  function submitEmail(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (mode === 'register') void game.register(name, email, password);
-    else void game.login(email, password);
-  }
 
   return <main className="signin"><div className="signin-card panel">
     <Brand />
     {failure ? <><p>{failure}</p><a className="button secondary" href="/">{t('Открыть игру снова')}</a></> : <>
       <h1>{t('Зимняя почта')}</h1>
-      {config?.demo && <>
+      {config?.demo ? <>
         <p>{t('Выберите профиль, чтобы войти в демонстрационную комнату.')}</p>
         <div className="demo-options">{config.demoPlayers.map((player, index) =>
           <Button key={player.name} tone="pick" data-action="demo" data-value={index} disabled={game.busy} onClick={() => void game.demo(index)}>
             <Avatar {...player.avatar} />{player.name}
           </Button>,
         )}</div>
-      </>}
+      </> : <p>{t('Войдите, чтобы создать игру или присоединиться к друзьям.')}</p>}
       {config?.google && <button type="button" className="button google-btn" data-action="google-signin" disabled={game.busy} onClick={game.googleSignIn}>
         <GoogleMark /><span>{t('Войти через Google')}</span>
       </button>}
-      {config?.google && config?.emailAuth !== false && <div className="auth-divider"><span>{t('или')}</span></div>}
-      {config?.emailAuth !== false && <div className="auth-box">
-        <div className="auth-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={mode === 'login'} className={mode === 'login' ? 'is-active' : undefined}
-            onClick={() => setMode('login')}>{t('Вход')}</button>
-          <button type="button" role="tab" aria-selected={mode === 'register'} className={mode === 'register' ? 'is-active' : undefined}
-            onClick={() => setMode('register')}>{t('Регистрация')}</button>
-        </div>
-        <form className="auth-form" data-form={mode} onSubmit={submitEmail}>
-          {mode === 'register' && <label>{t('Имя')}
-            <input name="name" maxLength={40} required autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} />
-          </label>}
-          <label>{t('Почта')}
-            <input name="email" type="email" maxLength={254} required autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} />
-          </label>
-          <label>{t('Пароль')}
-            <input name="password" type="password" minLength={6} maxLength={128} required
-              autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-              placeholder={mode === 'register' ? t('Минимум 6 символов') : undefined}
-              value={password} onChange={(event) => setPassword(event.target.value)} />
-          </label>
-          <Button tone="primary" type="submit" disabled={game.busy}>
-            {t(mode === 'register' ? 'Создать аккаунт' : 'Войти')}
-          </Button>
-        </form>
-      </div>}
       {config?.botUsername && <a className="button outline telegram-signin-link" href={'https://t.me/' + config.botUsername} target="_blank" rel="noopener noreferrer">
         {t('Открыть бота в Telegram')}
       </a>}

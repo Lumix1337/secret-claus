@@ -313,6 +313,7 @@ const messages: Record<string, [string, string]> = {
   "Не удалось уменьшить фото. Выберите другое изображение.": ["Суретті кішірейту мүмкін болмады. Басқа суретті таңдаңыз.", "Couldn’t resize the photo. Choose a different one."],
   "Не удалось подключиться к игре. Проверьте интернет и попробуйте ещё раз.": ["Ойынға қосылу мүмкін болмады. Интернетті тексеріп, қайта көріңіз.", "Couldn’t connect to the game. Check your internet connection and try again."],
   "Войти через Google": ["Google арқылы кіру", "Continue with Google"],
+  "Войдите, чтобы создать игру или присоединиться к друзьям.": ["Ойын құру немесе достарға қосылу үшін кіріңіз.", "Sign in to create a game or join your friends."],
   "Вход": ["Кіру", "Sign in"],
   "Регистрация": ["Тіркелу", "Sign up"],
   "Почта": ["Пошта", "Email"],
