@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } f
 import { characterChoices, type CharacterGroup, type Look } from '../../shared/character-choices.ts';
 import { useText } from '../locale';
 import { prepareWishlistPhoto } from '../photo';
-import type { Profile, ProfileChanges, Wish, Wishlist } from '../types';
+import type { GiftThanks, Profile, ProfileChanges, Wish, Wishlist } from '../types';
 import { Icon } from './Icon';
 import { Avatar, AvatarAccessory, AvatarSwatch, Button } from './ui';
 
@@ -188,5 +188,78 @@ export function WishlistForm({ wishlist, personal, busy, onSave }: {
     <label>{t('Что не дарить')}<textarea name="avoid" maxLength={350} rows={2} defaultValue={wishlist.avoid ?? ''} /></label>
     {error && <p className="field-note" role="alert">{t(error)}</p>}
     <Button tone="primary" type="submit" disabled={busy || processing}>{t('Сохранить вишлист')}</Button>
+  </form>;
+}
+
+export function ThanksForm({ thanks, santaName, busy, onSave }: {
+  thanks: GiftThanks | null;
+  santaName: string;
+  busy: boolean;
+  onSave: (payload: { text: string; photo?: string }) => void;
+}) {
+  const { t } = useText();
+  const [message, setMessage] = useState(thanks?.text ?? '');
+  const [photo, setPhoto] = useState(thanks?.photo ?? '');
+  const [processing, setProcessing] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const [error, setError] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  async function selectPhoto(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    input.value = '';
+    setProcessing(true);
+    setPhotoError('');
+    try {
+      setPhoto(await prepareWishlistPhoto(file));
+    } catch (cause) {
+      setPhotoError(cause instanceof Error ? cause.message : 'Не удалось уменьшить фото. Выберите другое изображение.');
+    } finally {
+      setProcessing(false);
+    }
+  }
+
+  return <form className="thanks-form" data-form="thanks" onSubmit={(event) => {
+    event.preventDefault();
+    if (processing) {
+      setError('Дождитесь обработки фото и отправьте благодарность.');
+      return;
+    }
+    if (!message.trim()) {
+      setError('Напишите несколько слов благодарности.');
+      return;
+    }
+    setError('');
+    onSave(photo ? { text: message, photo } : { text: message });
+  }}>
+    <p><strong>{t('Ваш Тайный Санта')}: {santaName}</strong></p>
+    <p>{t('Скажите спасибо дарителю и при желании добавьте фото подарка.')}</p>
+    <label>{t('Слова благодарности')}
+      <textarea name="text" maxLength={500} rows={3} required value={message}
+        placeholder={t('Спасибо за чудесный подарок!')}
+        onChange={(event) => { setMessage(event.currentTarget.value); if (error) setError(''); }} />
+    </label>
+    <div className="wish-photo-row" aria-busy={processing || undefined}>
+      <div className="wish-photo-thumb">
+        <img className="wish-preview" alt={t('Фото подарка')} src={photo || undefined} hidden={!photo} />
+        <Icon name="gift" />
+      </div>
+      <div className="wish-photo-actions">
+        <label className="button outline photo-picker"><Icon name="photo" />
+          <span className="photo-picker-text">{t(photo ? 'Заменить фото' : 'Добавить фото')}</span>
+          <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" className="wish-photo-input"
+            disabled={processing} onChange={(event) => void selectPhoto(event)} />
+        </label>
+        <Button tone="quiet" className="remove-photo" data-action="remove-photo" hidden={!photo} disabled={processing}
+          onClick={() => { setPhoto(''); setPhotoError(''); fileInput.current?.focus(); }}>{t('Убрать фото')}</Button>
+      </div>
+    </div>
+    <p className="wish-photo-status" role="status" hidden={!processing && !photoError}>
+      {processing ? t('Подготавливаем фото…') : photoError && t(photoError)}
+    </p>
+    {error && <p className="field-note" role="alert">{t(error)}</p>}
+    <Button tone="primary" type="submit" disabled={busy || processing}>{t('Отправить благодарность')}</Button>
   </form>;
 }

@@ -11,6 +11,7 @@ export function toGameListItem(room: Room): GameListItem {
     drawDay: room.drawDay,
     giftDay: room.giftDay,
     drawn: room.drawn,
+    revealed: Boolean(room.revealed),
     outcome: room.outcome,
     count: room.participants.length,
   };

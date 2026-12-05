@@ -1,6 +1,6 @@
-import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { useText } from '../locale';
-import type { Chat, Gift, GiftStatus, Room, Side, Wishlist } from '../types';
+import type { Chat, Gift, GiftStatus, GiftThanks, RevealData, Room, Side, Wishlist } from '../types';
 import { Icon } from './Icon';
 import { Avatar, Button, Empty, RoomHeading } from './ui';
 
@@ -36,14 +36,17 @@ function EnvelopeArt({ card, reveal = false }: { card?: ReactNode; reveal?: bool
 
 interface GiftProps {
   room: Room;
+  playerId: string;
   gift: Gift | null;
   reveal: boolean;
+  revealData: RevealData | null;
   busy: boolean;
   loading: boolean;
   onRoom: () => void;
   onOpen: () => void;
   onMessage: () => void;
   onStatus: (status: GiftStatus) => void;
+  onThank: (thanks: GiftThanks | null, santaName: string) => void;
 }
 
 function GiftStatuses({ gift, gameClosed, busy, onStatus }: Pick<GiftProps, 'busy' | 'onStatus'> & {
@@ -79,24 +82,116 @@ function GiftStatuses({ gift, gameClosed, busy, onStatus }: Pick<GiftProps, 'bus
   </section>;
 }
 
-export function GiftPage({ room, gift, reveal, busy, loading, onRoom, onOpen, onMessage, onStatus }: GiftProps) {
+function RevealShowcase({ revealData, playerId, busy, onThank }: {
+  revealData: RevealData;
+  playerId: string;
+  busy: boolean;
+  onThank: (thanks: GiftThanks | null, santaName: string) => void;
+}) {
+  const { t } = useText();
+  const [run, setRun] = useState(0);
+  const santaName = revealData.mySanta.deleted ? t('Игрок удалён') : revealData.mySanta.name;
+
+  return <div className="reveal-layout">
+    <section key={'santa-' + run} className="panel reveal-hero is-animating">
+      <span className="reveal-hero-badge"><Icon name="sparkles" />{t('Ваш Тайный Санта')}</span>
+      <div className="reveal-santa-card">
+        <Avatar {...revealData.mySanta.avatar} />
+        <h2>{santaName}</h2>
+      </div>
+      {revealData.myThanks ? <div className="reveal-my-thanks">
+        <div className="reveal-thanks">
+          {revealData.myThanks.photo && <img className="reveal-thanks-photo" src={revealData.myThanks.photo} alt={t('Фото подарка')} loading="lazy" />}
+          <div className="reveal-thanks-copy">
+            <small><Icon name="heart" />{t('Благодарность')}</small>
+            <p>{revealData.myThanks.text}</p>
+          </div>
+        </div>
+        {revealData.canThank && <Button tone="outline" data-action="thanks" disabled={busy}
+          onClick={() => onThank(revealData.myThanks, santaName)}>{t('Изменить благодарность')}</Button>}
+      </div> : revealData.canThank ? <Button tone="primary" data-action="thanks" disabled={busy}
+        onClick={() => onThank(null, santaName)}><Icon name="heart" />{t('Поблагодарить Санту')}</Button>
+        : <p>{t('Ваш Санта удалил профиль.')}</p>}
+    </section>
+
+    <section className="panel details reveal-board">
+      <div className="section-head">
+        <div>
+          <h2><Icon name="sparkles" />{t('Кто кому дарил')}</h2>
+        </div>
+        <Button tone="outline" data-action="replay-reveal" onClick={() => setRun((value) => value + 1)}>
+          {t('Показать анимацию снова')}
+        </Button>
+      </div>
+      <ol key={run} className="reveal-pairs is-animating">
+        {revealData.pairs.map((pair, index) => <li key={pair.giver.id + ':' + pair.recipient.id}
+          className="reveal-pair" style={{ '--reveal-index': index } as CSSProperties}>
+          <div className="reveal-pair-row">
+            <div className="reveal-actor">
+              <Avatar {...pair.giver.avatar} />
+              <strong>{pair.giver.deleted ? t('Игрок удалён') : pair.giver.name}</strong>
+              {pair.giver.id === playerId && <small>{t('Вы')}</small>}
+            </div>
+            <div className="reveal-bridge" aria-hidden="true">
+              <Icon name="gift" />
+              <Icon name="arrow" />
+            </div>
+            <div className="reveal-actor">
+              <Avatar {...pair.recipient.avatar} />
+              <strong>{pair.recipient.deleted ? t('Игрок удалён') : pair.recipient.name}</strong>
+              {pair.recipient.id === playerId && <small>{t('Вы')}</small>}
+            </div>
+          </div>
+          {pair.thanks && <div className="reveal-thanks">
+            {pair.thanks.photo && <img className="reveal-thanks-photo" src={pair.thanks.photo} alt={t('Фото подарка')} loading="lazy" />}
+            <div className="reveal-thanks-copy">
+              <small><Icon name="heart" />{t('Благодарность')}</small>
+              <p>{pair.thanks.text}</p>
+            </div>
+          </div>}
+        </li>)}
+      </ol>
+    </section>
+  </div>;
+}
+
+export function GiftPage({ room, playerId, gift, reveal, revealData, busy, loading, onRoom, onOpen, onMessage, onStatus, onThank }: GiftProps) {
   const { t, date, money } = useText();
+  const [tab, setTab] = useState<'reveal' | 'envelope'>('reveal');
   const recipientName = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     if (reveal) recipientName.current?.focus({ preventScroll: true });
   }, [reveal]);
-  const heading = <RoomHeading title={t('Мой конверт')} roomTitle={room.title} />;
+  const hasReveal = Boolean(room.revealed) && room.outcome !== 'cancelled';
+  const showRevealTab = hasReveal && tab === 'reveal';
+  const heading = <RoomHeading title={t(showRevealTab ? 'Кто кому дарил' : 'Мой конверт')} roomTitle={room.title} />;
   if (room.outcome === 'cancelled') {
     return <>{heading}<Empty title={t('Игра отменена')}>
       <Button onClick={onRoom}>{t('Вернуться в комнату')}</Button>
     </Empty></>;
   }
-  if (loading && !gift) return <>{heading}<section className="panel envelope envelope-intro">
+  const switcher = hasReveal ? <div className="gift-tabs" role="group" aria-label={t('Конверт')}>
+    <Button tone={tab === 'reveal' ? 'secondary selected' : 'quiet'} data-action="gift-tab" data-value="reveal"
+      aria-pressed={tab === 'reveal'} onClick={() => setTab('reveal')}><Icon name="sparkles" />{t('Кто кому дарил')}</Button>
+    <Button tone={tab === 'envelope' ? 'secondary selected' : 'quiet'} data-action="gift-tab" data-value="envelope"
+      aria-pressed={tab === 'envelope'} onClick={() => setTab('envelope')}><Icon name="mail" />{t('Мой конверт')}</Button>
+  </div> : null;
+
+  if (showRevealTab) {
+    if (loading && !revealData) return <>{heading}{switcher}<section className="panel envelope envelope-intro">
+      <p role="status">{t('Загружаем раскрытие…')}</p>
+      <EnvelopeArt />
+    </section></>;
+    if (revealData) return <>{heading}{switcher}
+      <RevealShowcase revealData={revealData} playerId={playerId} busy={busy} onThank={onThank} />
+    </>;
+  }
+  if (loading && !gift) return <>{heading}{switcher}<section className="panel envelope envelope-intro">
     <p role="status">{t('Загружаем конверт…')}</p>
     <EnvelopeArt />
   </section></>;
   if (!gift) {
-    return <>{heading}<div className="gift-layout"><section className="panel envelope envelope-intro">
+    return <>{heading}{switcher}<div className="gift-layout"><section className="panel envelope envelope-intro">
       {room.drawn ? <>
         <h2>{t(room.outcome === 'completed' ? 'Игра завершена' : 'Ваш конверт готов')}</h2>
         {!room.outcome && <p>{t('Откройте его, чтобы узнать, кому вы дарите подарок.')}</p>}
@@ -121,7 +216,7 @@ export function GiftPage({ room, gift, reveal, busy, loading, onRoom, onOpen, on
       {recipient.deleted ? t('Игрок удалён') : recipient.name}
     </span>
   </span>;
-  return <>{heading}
+  return <>{heading}{switcher}
     <div className={'gift-layout' + (reveal ? ' is-revealing' : '')}>
       <section className="panel envelope envelope-result">
         <EnvelopeArt card={card} reveal={reveal} />

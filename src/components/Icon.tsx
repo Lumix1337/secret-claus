@@ -19,6 +19,8 @@ const glyphs = {
   photo: <><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m5 18 4.5-4.5 2.5 2.5 4-5 5 5"/></>,
   none: <><circle cx="12" cy="12" r="8"/><path d="m6.4 17.6 11.2-11.2"/></>,
   shuffle: <><path d="M3 6h2c4 0 6 12 10 12h5m-4-4 4 4-4 4M3 18h2c1.6 0 2.9-1.9 4-4m4-4c1.1-2.1 2.4-4 4-4h3m-4-4 4 4-4 4"/></>,
+  sparkles: <><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/><path d="M19 3v3m-1.5-1.5h3M5 17v3m-1.5-1.5h3"/></>,
+  heart: <><path d="M12 20s-7-4.4-9-8.8C1.6 8 3.6 4.8 7 4.8c2 0 3.6 1.1 5 2.8 1.4-1.7 3-2.8 5-2.8 3.4 0 5.4 3.2 4 6.4-2 4.4-9 8.8-9 8.8Z"/></>,
 };
 
 export type IconName = keyof typeof glyphs;

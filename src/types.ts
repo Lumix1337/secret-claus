@@ -50,6 +50,7 @@ export interface GameDetails {
 export interface GameListItem extends GameDetails {
   id: string;
   drawn: boolean | 0 | 1;
+  revealed?: boolean | 0 | 1;
   outcome: GameOutcome | null;
   count: number;
 }
@@ -62,6 +63,9 @@ export interface Exclusion {
 export interface Room extends GameDetails {
   id: string;
   drawn: boolean;
+  revealed?: boolean;
+  revealedAt?: string | null;
+  thanksUpdatedAt?: string | null;
   outcome: GameOutcome | null;
   code: string;
   invite: string;
@@ -70,6 +74,28 @@ export interface Room extends GameDetails {
   participants: (Player & { ready: boolean })[];
   exclusions: Exclusion[];
   progress: { bought: number; received: number; total: number } | null;
+}
+
+export interface GiftThanks {
+  text: string;
+  photo?: string;
+  sentAt: string;
+}
+
+export interface RevealPair {
+  giver: Player;
+  recipient: Player;
+  bought: boolean;
+  received: boolean;
+  thanks: GiftThanks | null;
+}
+
+export interface RevealData {
+  revealedAt: string;
+  mySanta: Player;
+  canThank: boolean;
+  myThanks: GiftThanks | null;
+  pairs: RevealPair[];
 }
 
 export interface Gift {
@@ -94,9 +120,10 @@ export interface Chat {
 }
 
 export type GameModal =
-  | { kind: 'create' | 'draw' | 'exclusions' | 'delete' | 'delete-room' }
+  | { kind: 'create' | 'draw' | 'exclusions' | 'delete' | 'delete-room' | 'reveal-pairs' }
   | { kind: 'join'; code?: string }
   | { kind: 'outcome'; outcome: GameOutcome }
   | { kind: 'invite'; code: string; url: string }
   | { kind: 'character'; profile: Profile }
-  | { kind: 'wishlist'; wishlist: Wishlist; personal: boolean };
+  | { kind: 'wishlist'; wishlist: Wishlist; personal: boolean }
+  | { kind: 'thanks'; thanks: GiftThanks | null; santaName: string };

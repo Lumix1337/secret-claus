@@ -4,9 +4,10 @@ import type { GameListItem, GameOutcome, Room, View } from '../types';
 import { Icon, type IconName } from './Icon';
 import { Avatar, Button, Empty, WinterCanvas } from './ui';
 
-function gameStage({ outcome, drawn }: Pick<Room | GameListItem, 'outcome' | 'drawn'>) {
+function gameStage({ outcome, drawn, revealed }: Pick<Room | GameListItem, 'outcome' | 'drawn' | 'revealed'>) {
   if (outcome === 'completed') return 'Игра завершена';
   if (outcome === 'cancelled') return 'Игра отменена';
+  if (revealed) return 'Пары раскрыты';
   return drawn ? 'Жеребьёвка прошла' : 'Подготовка';
 }
 
@@ -50,21 +51,23 @@ interface RoomProps {
   onView: (view: View) => void;
   onInvite: () => void;
   onDraw: () => void;
+  onReveal: () => void;
   onWish: () => void;
   onExclusions: () => void;
   onOutcome: (outcome: GameOutcome) => void;
   onDelete: () => void;
 }
 
-export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWish, onExclusions, onOutcome, onDelete }: RoomProps) {
+export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onReveal, onWish, onExclusions, onOutcome, onDelete }: RoomProps) {
   const { t, date, money, count } = useText();
   const reminderKey = 'santa.keep-open.' + room.id;
   const [reminderDismissed, setReminderDismissed] = useState(() => sessionStorage.getItem(reminderKey) === '1');
-  const { drawn, outcome, progress } = room;
+  const { drawn, outcome, progress, revealed } = room;
   const activePlayers = room.participants.filter((player) => !player.deleted);
   const readyCount = activePlayers.filter((player) => player.ready).length;
   const ownWishlistReady = activePlayers.some((player) => player.id === playerId && player.ready);
   const canManage = room.host && !outcome;
+  const canReveal = room.host && drawn && outcome !== 'cancelled' && !revealed;
   const acceptsInvites = !drawn && !outcome;
   const canDraw = canManage && !drawn && activePlayers.length >= 3;
   const everyoneReceived = progress && progress.total > 0 && progress.received === progress.total;
@@ -83,9 +86,11 @@ export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWis
         <span className="stage">{t(gameStage(room))}</span>
         <h1>{room.title}</h1>
         <div className="hero-actions">
-          {drawn && outcome !== 'cancelled' && <Button tone="primary" data-action="view" data-value="gift" onClick={() => onView('gift')}>
+          {drawn && outcome !== 'cancelled' && (revealed ? <Button tone="primary" data-action="view" data-value="gift" onClick={() => onView('gift')}>
+            <Icon name="sparkles" />{t('Кто кому дарил')}
+          </Button> : <Button tone="primary" data-action="view" data-value="gift" onClick={() => onView('gift')}>
             <Icon name="mail" />{t('Мой конверт')}
-          </Button>}
+          </Button>)}
           {acceptsInvites && <>
             {canDraw && <Button tone="primary" data-action="draw" onClick={onDraw}><Icon name="shuffle" />{t('Провести жеребьёвку')}</Button>}
             <Button tone={canDraw ? 'hero-secondary' : 'primary'} data-action="invite" onClick={onInvite}>
@@ -104,6 +109,9 @@ export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWis
       <span className="room-wish-icon"><Icon name="check" /></span>
       <h2>{t('Все получили подарки. Завершить игру?')}</h2>
       <div className="page-actions">
+        {canReveal && <Button tone="secondary" data-action="reveal-pairs" disabled={busy} onClick={onReveal}>
+          <Icon name="sparkles" />{t('Раскрыть пары')}
+        </Button>}
         <Button tone="primary" onClick={() => onOutcome('completed')}>{t('Завершить игру')}</Button>
         <Button tone="outline" onClick={() => {
           sessionStorage.setItem(reminderKey, '1');
@@ -155,6 +163,9 @@ export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWis
         {room.host && <section className="panel details">
           <h2>{t('Управление игрой')}</h2>
           <div className="detail-actions">
+            {canReveal && <Button tone="secondary" data-action="reveal-pairs" disabled={busy} onClick={onReveal}>
+              <Icon name="sparkles" />{t('Раскрыть пары')}
+            </Button>}
             {canManage && <>
               {!drawn && !canDraw && <p className="field-note">{t('Для жеребьёвки нужны хотя бы три игрока.')}</p>}
               {!drawn && <Button tone="outline" data-action="exclusions" onClick={onExclusions}>
