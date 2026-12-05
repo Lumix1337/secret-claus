@@ -138,6 +138,7 @@ interface SettingsProps {
   snow: boolean;
   notifications: boolean;
   notificationsEnabled: boolean;
+  inTelegram: boolean;
   onBack: () => void;
   onLanguage: (language: Language) => void;
   onTheme: (theme: Theme) => void;
@@ -145,10 +146,11 @@ interface SettingsProps {
   onDemo: (index: number) => void;
   onNotifications: () => void;
   onToggleNotifications: (enabled: boolean) => void;
+  onLogout: () => void;
   onDelete: () => void;
 }
 
-export function SettingsPage({ config, busy, theme, snow, notifications, notificationsEnabled, onBack, onLanguage, onTheme, onSnow, onDemo, onNotifications, onToggleNotifications, onDelete }: SettingsProps) {
+export function SettingsPage({ config, busy, theme, snow, notifications, notificationsEnabled, inTelegram, onBack, onLanguage, onTheme, onSnow, onDemo, onNotifications, onToggleNotifications, onLogout, onDelete }: SettingsProps) {
   const { t } = useText();
   return <>
     <div className="settings-title">
@@ -186,7 +188,7 @@ export function SettingsPage({ config, busy, theme, snow, notifications, notific
           </label>
         </div>
       </section>
-      {config.telegram && <section className="panel settings-panel"><h2>{t('Уведомления')}</h2>
+      {config.telegram && inTelegram && <section className="panel settings-panel"><h2>{t('Уведомления')}</h2>
         <div className="setting-row">
           <div className="setting-icon"><Icon name="bell" /></div>
           <div className="setting-copy"><strong id="tg-notify-title">Telegram</strong>
@@ -215,6 +217,10 @@ export function SettingsPage({ config, busy, theme, snow, notifications, notific
         </div>
       </section>}
       <section className="panel settings-panel"><h2>{t('Данные аккаунта')}</h2>
+        {!inTelegram && <div className="setting-row">
+          <div className="setting-copy"><strong>{t('Выход из аккаунта')}</strong><p>{t('Завершить сеанс на этом устройстве.')}</p></div>
+          <Button tone="outline" data-action="logout" disabled={busy} onClick={onLogout}>{t('Выйти')}</Button>
+        </div>}
         <div className="setting-row">
           <div className="setting-copy"><strong>{t('Удаление аккаунта')}</strong><p>{t('Игровой профиль, вишлисты и переписки будут удалены.')}</p></div>
           <Button tone="danger" data-action="delete" onClick={onDelete}>{t('Удалить аккаунт')}</Button>

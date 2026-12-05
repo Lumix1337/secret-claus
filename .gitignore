@@ -5,3 +5,9 @@ data/
 node_modules/
 
 dist/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/public/
+android/local.properties
+*.apk

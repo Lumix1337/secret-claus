@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { exchangeGoogleCode, hashPassword, normalizeEmail, verifyPassword } from './auth.js';
 import { drawNames } from './draw.js';
 import { demoPlayers, openStore } from './store.js';
 import { botRequest, safeEqual, verifyTelegram } from './telegram.js';
@@ -88,9 +89,25 @@ async function readJson(request, limit = 32768) {
   demand(false, 400, 'Не удалось прочитать данные.');
 }
 
-export function makeServer({ databasePath = ':memory:', demo = false, token, botUsername, webhookSecret, publicUrl, rateLimits = { join: 20, session: 30, chat: 40 } } = {}) {
+export function makeServer({
+  databasePath = ':memory:',
+  demo = false,
+  token,
+  botUsername,
+  webhookSecret,
+  publicUrl,
+  googleClientId,
+  googleClientSecret,
+  googleExchange = exchangeGoogleCode,
+  rateLimits = { join: 20, session: 30, chat: 40 },
+} = {}) {
   const store = openStore(databasePath, demo);
   const { get, all, run, transaction } = store;
+  const hasGoogle = Boolean(googleClientId && googleClientSecret && publicUrl);
+  const oauthStates = new Map();
+  const authCodes = new Map();
+  const allowedCorsOrigins = new Set(['https://localhost', 'http://localhost', 'capacitor://localhost']);
+  if (publicUrl && URL.canParse(publicUrl)) allowedCorsOrigins.add(new URL(publicUrl).origin);
   function queue(id, room, playerId, message, due = Date.now()) {
     if (!notificationsEnabled(get('SELECT notifyPrefs FROM players WHERE id = ?', playerId)?.notifyPrefs)) return;
     store.queue(id, room, playerId, message, due);
@@ -252,7 +269,13 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
     const body = await readJson(request);
     let me;
     let initialLocale;
-    if (demo && Number.isInteger(body.demo) && demoPlayers[body.demo]) {
+    if (typeof body.authCode === 'string' && body.authCode) {
+      const entry = authCodes.get(body.authCode);
+      authCodes.delete(body.authCode);
+      demand(entry && entry.expiresAt > Date.now(), 401, 'Войдите в игру ещё раз.');
+      me = get('SELECT * FROM players WHERE id = ? AND deleted = 0', entry.playerId);
+      demand(me, 401, 'Войдите в игру ещё раз.');
+    } else if (demo && Number.isInteger(body.demo) && demoPlayers[body.demo]) {
       const sample = demoPlayers[body.demo];
       me = store.player('demo:' + body.demo, null, sample.name, sample.avatar);
     } else if (token) {
@@ -265,6 +288,55 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
     const locale = body.locale ? normalizeLanguage(body.locale) : me.locale ?? initialLocale;
     if (locale && locale !== me.locale) run('UPDATE players SET locale = ? WHERE id = ?', locale, me.id);
     return { token: store.session(me.id), player: displayPlayer(me) };
+  }
+
+  async function registerEmail(request) {
+    const body = await readJson(request);
+    const name = field(body.name, 40);
+    const email = normalizeEmail(body.email);
+    const password = typeof body.password === 'string' ? body.password : '';
+    demand(name, 400, 'Укажите имя.');
+    demand(email, 400, 'Укажите корректную почту.');
+    demand(password.length >= 6 && password.length <= 128, 400, 'Пароль должен быть не короче 6 символов.');
+    const identity = 'email:' + email;
+    const passwordHash = hashPassword(password);
+    const locale = body.locale ? normalizeLanguage(body.locale) : null;
+    const me = transaction(() => {
+      demand(!get('SELECT 1 FROM players WHERE identity = ?', identity), 409, 'Аккаунт с этой почтой уже существует.');
+      const id = randomUUID();
+      run('INSERT INTO players(id, identity, telegram, name, avatar, locale, passwordHash) VALUES(?,?,?,?,?,?,?)',
+        id, identity, null, name, JSON.stringify(demoPlayers[0].avatar), locale, passwordHash);
+      return get('SELECT * FROM players WHERE id = ?', id);
+    });
+    return { token: store.session(me.id), player: displayPlayer(me) };
+  }
+
+  async function loginEmail(request) {
+    const body = await readJson(request);
+    const email = normalizeEmail(body.email);
+    const password = typeof body.password === 'string' ? body.password : '';
+    demand(email && password, 400, 'Укажите почту и пароль.');
+    const me = get('SELECT * FROM players WHERE identity = ? AND deleted = 0', 'email:' + email);
+    demand(me && verifyPassword(password, me.passwordHash), 401, 'Неверная почта или пароль.');
+    const locale = body.locale ? normalizeLanguage(body.locale) : me.locale;
+    if (locale && locale !== me.locale) run('UPDATE players SET locale = ? WHERE id = ?', locale, me.id);
+    return { token: store.session(me.id), player: displayPlayer(me) };
+  }
+
+  function oauthRedirectUrl(platform, params) {
+    const query = new URLSearchParams(params).toString();
+    return platform === 'app' ? 'secretclaus://auth?' + query : '/?' + query;
+  }
+
+  function storeBounded(map, key, value, max = 5000) {
+    const now = Date.now();
+    if (map.size >= max) {
+      for (const [existingKey, existing] of map) {
+        if (existing.expiresAt <= now) map.delete(existingKey);
+      }
+      if (map.size >= max) map.delete(map.keys().next().value);
+    }
+    map.set(key, value);
   }
 
   function profileApi(request, path, me, { write, writeJson }) {
@@ -315,7 +387,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
           SELECT members.player FROM members JOIN players ON players.id = members.player
           WHERE members.room = rooms.id AND players.deleted = 0 AND players.id != ?
           ORDER BY members.rowid LIMIT 1), host) WHERE host = ?`, me.id, me.id);
-        run("UPDATE players SET name = 'Игрок удалён', avatar = ?, defaults = '{}', telegram = NULL, identity = NULL, locale = NULL, notifyPrefs = NULL, deleted = 1 WHERE id = ?",
+        run("UPDATE players SET name = 'Игрок удалён', avatar = ?, defaults = '{}', telegram = NULL, identity = NULL, locale = NULL, notifyPrefs = NULL, passwordHash = NULL, deleted = 1 WHERE id = ?",
           JSON.stringify({ hero: 'bear', color: 'lavender', accessory: 'none' }), me.id);
         return { ok: true };
       });
@@ -546,6 +618,8 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       return {
         demo,
         telegram: Boolean(token),
+        google: hasGoogle,
+        emailAuth: true,
         ...(token && botUsername ? { botUsername } : {}),
         demoPlayers: demo ? demoPlayers : [],
       };
@@ -554,10 +628,23 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       checkRate('session', clientIp(request), rateLimits.session);
       return createSession(request);
     }
+    if (method === 'POST' && path === '/api/auth/register') {
+      checkRate('session', clientIp(request), rateLimits.session);
+      return registerEmail(request);
+    }
+    if (method === 'POST' && path === '/api/auth/login') {
+      checkRate('session', clientIp(request), rateLimits.session);
+      return loginEmail(request);
+    }
 
     const auth = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
     const me = auth && store.authenticate(auth);
     demand(me, 401, 'Войдите в игру ещё раз.');
+
+    if (method === 'POST' && path === '/api/auth/logout') {
+      store.revokeSession(auth);
+      return { ok: true };
+    }
 
     function write(action) {
       return transaction(() => {
@@ -647,10 +734,78 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
 
   const server = createServer(async (request, response) => {
     try {
-      const { pathname } = new URL(request.url, 'http://local');
+      const url = new URL(request.url, 'http://local');
+      const { pathname } = url;
       response.setHeader('X-Content-Type-Options', 'nosniff');
       response.setHeader('Referrer-Policy', 'no-referrer');
       response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data: blob:; base-uri 'none'; object-src 'none'; form-action 'self'");
+      const origin = request.headers.origin;
+      if (pathname.startsWith('/api/') && typeof origin === 'string' && allowedCorsOrigins.has(origin)) {
+        response.setHeader('Access-Control-Allow-Origin', origin);
+        response.setHeader('Vary', 'Origin');
+        response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+        response.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Santa-Language, ngrok-skip-browser-warning');
+        response.setHeader('Access-Control-Max-Age', '86400');
+        if (request.method === 'OPTIONS') {
+          response.statusCode = 204;
+          response.end();
+          return;
+        }
+      }
+      if (pathname === '/api/auth/google/start' && request.method === 'GET' && hasGoogle) {
+        checkRate('session', clientIp(request), rateLimits.session);
+        const platform = url.searchParams.get('platform') === 'app' ? 'app' : 'web';
+        const invite = url.searchParams.get('invite')?.match(/^[A-Za-z0-9]{1,30}$/)?.[0] ?? '';
+        const state = randomBytes(24).toString('base64url');
+        storeBounded(oauthStates, state, { platform, invite, expiresAt: Date.now() + 300000 });
+        const redirectUri = new URL('/api/auth/google/callback', publicUrl).href;
+        const googleUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+        googleUrl.searchParams.set('client_id', googleClientId);
+        googleUrl.searchParams.set('redirect_uri', redirectUri);
+        googleUrl.searchParams.set('response_type', 'code');
+        googleUrl.searchParams.set('scope', 'openid email profile');
+        googleUrl.searchParams.set('state', state);
+        googleUrl.searchParams.set('prompt', 'select_account');
+        response.statusCode = 302;
+        response.setHeader('Cache-Control', 'no-store');
+        response.setHeader('Location', googleUrl.href);
+        response.end();
+        return;
+      }
+      if (pathname === '/api/auth/google/callback' && request.method === 'GET' && hasGoogle) {
+        const state = url.searchParams.get('state') ?? '';
+        const entry = oauthStates.get(state);
+        oauthStates.delete(state);
+        response.statusCode = 302;
+        response.setHeader('Cache-Control', 'no-store');
+        if (!entry || entry.expiresAt <= Date.now()) {
+          response.setHeader('Location', '/?authError=failed');
+          response.end();
+          return;
+        }
+        const errorParam = url.searchParams.get('error');
+        const code = url.searchParams.get('code');
+        if (errorParam || !code) {
+          response.setHeader('Location', oauthRedirectUrl(entry.platform, { authError: errorParam === 'access_denied' ? 'cancelled' : 'failed' }));
+          response.end();
+          return;
+        }
+        try {
+          const redirectUri = new URL('/api/auth/google/callback', publicUrl).href;
+          const profile = await googleExchange({ code, clientId: googleClientId, clientSecret: googleClientSecret, redirectUri });
+          const me = store.player('google:' + profile.sub, null, field(profile.name, 40) || 'Санта', demoPlayers[0].avatar);
+          const authCode = randomBytes(24).toString('base64url');
+          storeBounded(authCodes, authCode, { playerId: me.id, expiresAt: Date.now() + 60000 });
+          response.setHeader('Location', oauthRedirectUrl(entry.platform, {
+            authCode,
+            ...(entry.invite ? { invite: entry.invite } : {}),
+          }));
+        } catch {
+          response.setHeader('Location', oauthRedirectUrl(entry.platform, { authError: 'failed' }));
+        }
+        response.end();
+        return;
+      }
       const staticResponse = serveAsset(pathname, request, response);
       if (staticResponse && await staticResponse) return;
       response.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -693,6 +848,12 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
     for (const [key, entry] of rateBuckets) {
       if (entry.resetAt <= now) rateBuckets.delete(key);
     }
+    for (const [key, entry] of oauthStates) {
+      if (entry.expiresAt <= now) oauthStates.delete(key);
+    }
+    for (const [key, entry] of authCodes) {
+      if (entry.expiresAt <= now) authCodes.delete(key);
+    }
     try {
       processScheduledDraws(now);
     } catch {
@@ -710,7 +871,8 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { HOST = '127.0.0.1', PORT = '3000', TELEGRAM_BOT_TOKEN: token, TELEGRAM_BOT_USERNAME: botUsername,
-    TELEGRAM_WEBHOOK_SECRET: webhookSecret, PUBLIC_URL: publicUrl, DEMO_MODE, DATABASE_PATH } = process.env;
+    TELEGRAM_WEBHOOK_SECRET: webhookSecret, PUBLIC_URL: publicUrl, GOOGLE_CLIENT_ID: googleClientId,
+    GOOGLE_CLIENT_SECRET: googleClientSecret, DEMO_MODE, DATABASE_PATH } = process.env;
   const demo = DEMO_MODE === '1' || process.argv.includes('--demo');
   if (demo && (HOST !== '127.0.0.1' || token)) throw new Error('Демо-режим предназначен для локального запуска без токена.');
   if (!demo && (!token || !/^[a-zA-Z0-9_]+$/.test(botUsername ?? '') || !/^[a-zA-Z0-9_-]{16,256}$/.test(webhookSecret ?? ''))) {
@@ -718,6 +880,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   if (!demo && URL.parse(publicUrl ?? '')?.protocol !== 'https:') throw new Error('Укажите PUBLIC_URL с HTTPS.');
   if (!demo && !existsSync(new URL('index.html', frontend))) throw new Error('Соберите интерфейс командой npm run build.');
-  makeServer({ databasePath: DATABASE_PATH || (demo ? './data/demo.sqlite' : './data/game.sqlite'), demo, token, botUsername, webhookSecret, publicUrl })
+  makeServer({ databasePath: DATABASE_PATH || (demo ? './data/demo.sqlite' : './data/game.sqlite'), demo, token, botUsername, webhookSecret, publicUrl, googleClientId, googleClientSecret })
     .listen(Number(PORT), HOST, () => console.log('Тайный Санта: http://' + HOST + ':' + PORT + (demo ? ' (локальное демо)' : '')));
 }
