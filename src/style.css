@@ -104,7 +104,11 @@ a { color: var(--accent); }
 .brand-mark .icon { width: 19px; height: 19px; }
 .sidebar nav { display: grid; gap: 6px; margin-top: 38px; }
 .nav-button { width: 100%; display: flex; gap: 11px; align-items: center; min-height: 46px; padding: 7px 11px; text-align: left; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--muted); font-size: .93rem; font-weight: 600; }
-.nav-icon { display: grid; width: 25px; height: 25px; place-items: center; flex: 0 0 auto; font-size: 17px; }
+.nav-icon { position: relative; display: grid; width: 25px; height: 25px; place-items: center; flex: 0 0 auto; font-size: 17px; }
+.unread-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--coral); flex: 0 0 auto; }
+.nav-icon .unread-dot { position: absolute; top: 0; right: 0; box-shadow: 0 0 0 2px var(--side); }
+.santa-bought { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 9px 11px; border-radius: 9px; background: var(--panel-light); border: 1px solid color-mix(in srgb, var(--gold) 50%, var(--line)); color: var(--gold); font-size: .86rem; font-weight: 650; }
+.invite-actions { display: grid; gap: 8px; }
 .nav-button:disabled { opacity: .38; cursor: default; }
 .nav-button:not(:disabled):hover, .nav-button[aria-current] { background: #244749; color: var(--text); }
 .nav-button[aria-current] { border-color: #4a6661; }

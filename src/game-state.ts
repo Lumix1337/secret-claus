@@ -1,4 +1,4 @@
-import type { GameListItem, Gift, Room } from './types';
+import type { GameListItem, Gift, Room, Side } from './types';
 
 export function toGameListItem(room: Room): GameListItem {
   return {
@@ -39,6 +39,15 @@ export function reconcileOpenedGift(room: Room, gift: Gift | null): Gift | null 
   }
   const wishlist = participant.ready ? gift.wishlist : {};
   return { ...gift, recipient, wishlist };
+}
+
+export function unreadChatSides(room: Room | null, getSeen: (side: Side) => number) {
+  if (!room || !room.drawn || room.outcome === 'cancelled' || !room.chatHeads) {
+    return { giving: false, receiving: false, any: false };
+  }
+  const giving = room.chatHeads.giving > getSeen('giving');
+  const receiving = room.chatHeads.receiving > getSeen('receiving');
+  return { giving, receiving, any: giving || receiving };
 }
 
 export function createRequestId(): string {

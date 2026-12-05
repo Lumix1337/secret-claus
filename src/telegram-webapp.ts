@@ -13,9 +13,31 @@ interface TelegramWebApp {
   setHeaderColor(color: string): void;
   setBottomBarColor(color: string): void;
   requestWriteAccess?(callback: (allowed: boolean) => void): void;
+  openTelegramLink?(url: string): void;
+  HapticFeedback?: {
+    impactOccurred?(style: 'light' | 'medium' | 'heavy' | 'rigid' | 'soft'): void;
+    notificationOccurred?(type: 'error' | 'success' | 'warning'): void;
+  };
+  BackButton?: {
+    show(): void;
+    hide(): void;
+    onClick(callback: () => void): void;
+    offClick(callback: () => void): void;
+  };
 }
 
 export type { TelegramWebApp };
+
+export function triggerHaptic(telegram: TelegramWebApp | undefined, kind: 'light' | 'medium' | 'success' | 'error') {
+  try {
+    const feedback = telegram?.HapticFeedback;
+    if (!feedback) return;
+    if (kind === 'success' || kind === 'error') feedback.notificationOccurred?.(kind);
+    else feedback.impactOccurred?.(kind);
+  } catch {
+    // Ignore unsupported haptic environments.
+  }
+}
 
 function webApp() {
   const telegramWindow = window as Window & { Telegram?: { WebApp?: TelegramWebApp } };

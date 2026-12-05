@@ -141,7 +141,8 @@ test('invited players can complete an anonymous exchange with the organizer', as
     assert.notEqual(gift.recipient.id, players[index].player.id);
     assert.equal(gift.wishlist.items[0].title, 'Книга для ' + gift.recipient.name);
     assert.equal(gift.wishlist.items[0].photo, gift.recipient.id === host.player.id ? photo : undefined);
-    assert.deepEqual(Object.keys(gift).sort(), ['bought', 'hasSanta', 'received', 'recipient', 'wishlist']);
+    assert.deepEqual(Object.keys(gift).sort(), ['bought', 'hasSanta', 'received', 'recipient', 'santaBought', 'wishlist']);
+    assert.equal(gift.santaBought, false);
   });
   const hostView = await request(path, host.token);
   assert.equal(hostView.host, true);
@@ -152,11 +153,22 @@ test('invited players can complete an anonymous exchange with the organizer', as
   await request(path + '/outcome', outsider.token, 'PUT', { outcome: 'cancelled' }, 404);
 
   const recipient = players.find(({ player }) => player.id === gifts[0].recipient.id);
+  const initialWishlistUpdated = (await request(path, host.token)).wishlistUpdatedAt;
+  assert.ok(initialWishlistUpdated);
+  await request(path + '/wishlist', recipient.token, 'PUT', {
+    items: [{ title: 'Книга для ' + recipient.player.name, note: 'Обновлено', url: 'https://example.com/book' }],
+    avoid: 'Без свечей',
+  });
+  const afterWishlistEdit = (await request(path, host.token)).wishlistUpdatedAt;
+  assert.ok(afterWishlistEdit >= initialWishlistUpdated);
+
   await request(path + '/chat?side=giving', host.token, 'POST', { text: 'Подойдёт в мягкой обложке?' });
   const messages = await request(path + '/chat?side=receiving', recipient.token);
   assert.equal(messages[0].mine, false);
   assert.equal(messages[0].text, 'Подойдёт в мягкой обложке?');
   assert.deepEqual(Object.keys(messages[0]).sort(), ['id', 'mine', 'sentAt', 'text']);
+  assert.deepEqual((await request(path, host.token)).chatHeads, { giving: 0, receiving: 0 });
+  assert.deepEqual((await request(path, recipient.token)).chatHeads, { giving: 0, receiving: messages[0].id });
   const chatSync = path + '/chat?side=receiving&sync=1';
   const after = chatSync + '&after=' + messages[0].id;
   assert.deepEqual(await request(chatSync, recipient.token), { canSend: true, messages });
@@ -171,6 +183,7 @@ test('invited players can complete an anonymous exchange with the organizer', as
   await request(path + '/chat?side=receiving', outsider.token, 'GET', undefined, 404);
 
   await Promise.all([1, 2].map(() => request(path + '/status', host.token, 'PUT', { status: 'bought' })));
+  assert.equal((await request(path + '/gift', recipient.token)).santaBought, true);
   await request(path + '/status', recipient.token, 'PUT', { status: 'received' });
   assert.deepEqual((await request(path, host.token)).progress, {total: 3, bought: 1, received: 1});
 

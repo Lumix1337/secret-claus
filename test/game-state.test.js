@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatGameDate } from '../shared/i18n.ts';
-import { reconcileOpenedGift, toGameListItem, upsertRoomSummary } from '../src/game-state.ts';
+import { reconcileOpenedGift, toGameListItem, unreadChatSides, upsertRoomSummary } from '../src/game-state.ts';
 
 const baseAvatar = { hero: 'fox', color: 'peach', accessory: 'scarf' };
 const deletedAvatar = { hero: 'bear', color: 'lavender', accessory: 'none' };
@@ -88,4 +88,12 @@ test('formatGameDate formats explicit localized calendar dates with year across 
   assert.match(formatGameDate('ru', '', '2026-12-06', true), /6 декабря 2026/);
   assert.equal(formatGameDate('kk', '', '2026-12-06', true), '6 желтоқсан 2026');
   assert.equal(formatGameDate('en', '', '2026-12-06', true), 'December 6, 2026');
+});
+
+test('unreadChatSides flags only sides whose incoming message id exceeds the last seen id', () => {
+  const room = sampleRoom({ chatHeads: { giving: 12, receiving: 5 } });
+  const seen = { giving: 12, receiving: 3 };
+  assert.deepEqual(unreadChatSides(room, (side) => seen[side]), { giving: false, receiving: true, any: true });
+  assert.deepEqual(unreadChatSides(sampleRoom({ outcome: 'cancelled', chatHeads: { giving: 12, receiving: 5 } }), () => 0),
+    { giving: false, receiving: false, any: false });
 });

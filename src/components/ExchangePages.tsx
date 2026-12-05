@@ -78,6 +78,9 @@ function GiftStatuses({ gift, gameClosed, busy, onStatus }: Pick<GiftProps, 'bus
 
   return <section className="panel details gift-details">
     <h2>{t('Статусы подарков')}</h2>
+    {!gift.received && gift.santaBought && gift.hasSanta && !gameClosed && <p className="santa-bought">
+      <Icon name="gift" />{t('Ваш Санта уже купил подарок!')}
+    </p>}
     <div className="detail-actions">{purchase}{receipt}</div>
   </section>;
 }
@@ -232,8 +235,8 @@ export function GiftPage({ room, playerId, gift, reveal, revealData, busy, loadi
   </>;
 }
 
-export function ChatPage({ room, chat, side, busy, loading, onRoom, onSide, onSend }: {
-  room: Room; chat: Chat | null; side: Side; busy: boolean; loading: boolean;
+export function ChatPage({ room, chat, side, unread, busy, loading, onRoom, onSide, onSend }: {
+  room: Room; chat: Chat | null; side: Side; unread: { giving: boolean; receiving: boolean }; busy: boolean; loading: boolean;
   onRoom: () => void; onSide: (side: Side) => void; onSend: (text: string) => Promise<boolean>;
 }) {
   const { t, language } = useText();
@@ -271,9 +274,15 @@ export function ChatPage({ room, chat, side, busy, loading, onRoom, onSide, onSe
   return <>{heading}<div className="panel chat">
     <div className="chat-tabs">
       <Button tone={side === 'giving' ? 'secondary selected' : 'quiet'} data-action="side" data-value="giving"
-        aria-pressed={side === 'giving'} onClick={() => onSide('giving')}>{t('Мой получатель')}</Button>
+        aria-pressed={side === 'giving'} onClick={() => onSide('giving')}>
+        {t('Мой получатель')}
+        {unread.giving && side !== 'giving' && <span className="unread-dot" aria-label={t('Новые сообщения')} />}
+      </Button>
       <Button tone={side === 'receiving' ? 'secondary selected' : 'quiet'} data-action="side" data-value="receiving"
-        aria-pressed={side === 'receiving'} onClick={() => onSide('receiving')}>{t('Мой Санта')}</Button>
+        aria-pressed={side === 'receiving'} onClick={() => onSide('receiving')}>
+        {t('Мой Санта')}
+        {unread.receiving && side !== 'receiving' && <span className="unread-dot" aria-label={t('Новые сообщения')} />}
+      </Button>
     </div>
     <div className="messages" ref={container} aria-live="polite" onScroll={(event) => {
       const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;

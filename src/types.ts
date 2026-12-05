@@ -66,6 +66,8 @@ export interface Room extends GameDetails {
   revealed?: boolean;
   revealedAt?: string | null;
   thanksUpdatedAt?: string | null;
+  wishlistUpdatedAt?: string | null;
+  chatHeads?: { giving: number; receiving: number } | null;
   outcome: GameOutcome | null;
   code: string;
   invite: string;
@@ -103,6 +105,7 @@ export interface Gift {
   wishlist: Wishlist;
   bought: boolean;
   received: boolean;
+  santaBought: boolean;
   hasSanta: boolean;
 }
 
@@ -123,7 +126,7 @@ export type GameModal =
   | { kind: 'create' | 'draw' | 'exclusions' | 'delete' | 'delete-room' | 'reveal-pairs' }
   | { kind: 'join'; code?: string }
   | { kind: 'outcome'; outcome: GameOutcome }
-  | { kind: 'invite'; code: string; url: string }
+  | { kind: 'invite'; code: string; url: string; title: string }
   | { kind: 'character'; profile: Profile }
   | { kind: 'wishlist'; wishlist: Wishlist; personal: boolean }
   | { kind: 'thanks'; thanks: GiftThanks | null; santaName: string };

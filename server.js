@@ -104,9 +104,19 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
     const host = room.host === me.id;
     const { id, code, title, budget, currency, drawAt, giftAt, drawDay, giftDay, drawn, revealed, revealedAt, outcome } = room;
     const thanksUpdatedAt = revealed ? (get('SELECT MAX(thanksAt) AS latest FROM gifts WHERE room = ?', id)?.latest ?? null) : null;
+    const wishlistUpdatedAt = drawn ? (get('SELECT MAX(wishlistUpdatedAt) AS latest FROM members WHERE room = ?', id)?.latest ?? null) : null;
+    let chatHeads = null;
+    if (drawn && outcome !== 'cancelled') {
+      const givingHead = get(`SELECT COALESCE(MAX(messages.id), 0) AS latest FROM messages
+        WHERE room = ? AND giver = ? AND side = 'receiving'`, id, me.id)?.latest ?? 0;
+      const incomingGift = get('SELECT giver FROM gifts WHERE room = ? AND recipient = ?', id, me.id);
+      const receivingHead = incomingGift ? (get(`SELECT COALESCE(MAX(messages.id), 0) AS latest FROM messages
+        WHERE room = ? AND giver = ? AND side = 'giving'`, id, incomingGift.giver)?.latest ?? 0) : 0;
+      chatHeads = { giving: givingHead, receiving: receivingHead };
+    }
     return {
       id, title, budget, currency, drawAt, giftAt, drawDay, giftDay,
-      drawn: Boolean(drawn), revealed: Boolean(revealed), revealedAt: revealedAt ?? null, thanksUpdatedAt,
+      drawn: Boolean(drawn), revealed: Boolean(revealed), revealedAt: revealedAt ?? null, thanksUpdatedAt, wishlistUpdatedAt, chatHeads,
       outcome, host, hostId: room.host,
       code, invite: inviteLink(code),
       participants: roster.map((player) => ({ ...displayPlayer(player), ready: Boolean(player.ready) })),
@@ -185,7 +195,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
           SELECT 1 FROM gifts WHERE gifts.room = messages.room AND gifts.giver = messages.giver
           AND (gifts.giver = ? OR gifts.recipient = ?))`, me.id, me.id);
         run('DELETE FROM members WHERE player = ? AND room IN (SELECT id FROM rooms WHERE drawn = 0 AND outcome IS NULL)', me.id);
-        run('UPDATE members SET wishlist = NULL WHERE player = ?', me.id);
+        run('UPDATE members SET wishlist = NULL, wishlistUpdatedAt = NULL WHERE player = ?', me.id);
         run('UPDATE gifts SET thanksText = NULL, thanksPhoto = NULL, thanksAt = NULL WHERE recipient = ?', me.id);
         run(`UPDATE rooms SET host = COALESCE((
           SELECT members.player FROM members JOIN players ON players.id = members.player
@@ -268,7 +278,8 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
     if (action === 'wishlist' && method === 'PUT') return writeJson((body) => {
       demandOpen(roomFor(id, me));
       const wishlist = cleanWishlist(body);
-      run('UPDATE members SET wishlist = ? WHERE room = ? AND player = ?', JSON.stringify(wishlist), id, me.id);
+      run('UPDATE members SET wishlist = ?, wishlistUpdatedAt = ? WHERE room = ? AND player = ?',
+        JSON.stringify(wishlist), new Date().toISOString(), id, me.id);
       return { ok: true };
     }, WISHLIST_LIMIT);
     if (action === 'exclusions' && ['PUT', 'DELETE'].includes(method)) return writeJson(({ first, second }) => {
@@ -313,7 +324,8 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       const { wishlist } = get('SELECT wishlist FROM members WHERE room = ? AND player = ?', id, recipient.id);
       const giver = get('SELECT deleted FROM players WHERE id = ?', incoming.giver);
       return { recipient: displayPlayer(recipient), wishlist: JSON.parse(wishlist ?? '{}'),
-        bought: Boolean(outgoing.bought), received: Boolean(incoming.received), hasSanta: !giver.deleted };
+        bought: Boolean(outgoing.bought), received: Boolean(incoming.received),
+        santaBought: Boolean(incoming.bought), hasSanta: !giver.deleted };
     }
     if (action === 'status' && method === 'PUT') return writeJson(({ status }) => {
       const room = roomFor(id, me);
@@ -466,7 +478,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
         demandOpen(room);
         demand(!room.drawn, 409, 'Жеребьёвка уже прошла. Состав игры закрыт.');
         demand(get('SELECT COUNT(*) AS count FROM members WHERE room = ?', room.id).count < 60, 409, 'В комнате уже 60 участников.');
-        run('INSERT INTO members VALUES(?,?,NULL)', room.id, me.id);
+        run('INSERT INTO members(room, player, wishlist) VALUES(?,?,NULL)', room.id, me.id);
       }
       return { id: room.id };
     });
