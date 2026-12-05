@@ -148,12 +148,12 @@ function roomPage(room) {
       t('{done} из {total}', { done: count(room.progress.received), total: count(room.progress.total) }) + '</dd></div></dl></section>' : '';
   return '<section class="hero"><canvas id="winter" width="800" height="390" aria-hidden="true"></canvas><div class="hero-copy">' +
     '<span class="stage"><i></i>' + stage + '</span><h1>' + esc(room.title) + '</h1><div class="hero-actions">' + nextAction + '</div></div></section>' +
-    '<dl class="room-facts paper">' + facts.map(([symbol, label, value]) => '<div><span class="room-fact-icon">' + icon(symbol) +
+    '<dl class="panel room-facts">' + facts.map(([symbol, label, value]) => '<div><span class="room-fact-icon">' + icon(symbol) +
       '</span><dt>' + label + '</dt><dd>' + value + '</dd></div>').join('') + '</dl>' +
     '<div class="room-grid' + (organizer || progress ? ' with-aside' : '') + '"><div class="room-main">' +
-    '<section class="paper room-wishlist"><span class="room-wish-icon">' + icon('list') + '</span><div><h2>' + t('Мой вишлист') + '</h2><p>' +
+    '<section class="panel room-wishlist"><span class="room-wish-icon">' + icon('list') + '</span><div><h2>' + t('Мой вишлист') + '</h2><p>' +
       (ownWishlistReady ? t('Вишлист заполнен') : t('Подскажите Санте, что вас порадует.')) + '</p></div>' +
-      button('wishlist', ownWishlistReady ? t('Редактировать') : t('Заполнить'), 'paper-button') + '</section>' +
+      button('wishlist', ownWishlistReady ? t('Редактировать') : t('Заполнить'), ownWishlistReady ? 'secondary' : 'primary') + '</section>' +
     '<section class="panel roster"><div class="section-head"><div><h2>' + t('Участники') + ' <span class="count">' +
       count(activePlayers.length) + '</span></h2><p>' + t('Готовые вишлисты: {ready} из {total}', { ready: count(ready), total: count(activePlayers.length) }) +
       '</p></div>' + button('view', t('Мой персонаж'), 'outline', 'profile') + '</div><div class="people">' + room.participants.map((player) => {
@@ -209,7 +209,7 @@ function roomHeading(title, room) {
 
 function wishesView(wishlist) {
   const items = wishlist?.items ?? [];
-  return (items.length ? '<ul class="wish-list">' + items.map((item) => '<li class="paper wish-card">' +
+  return (items.length ? '<ul class="wish-list">' + items.map((item) => '<li class="panel wish-card">' +
       '<div class="wish-card-media">' + (item.photo ? '<img src="' + esc(item.photo) + '" alt="" loading="lazy">' : icon('gift')) + '</div>' +
       '<div class="wish-card-copy"><h3>' + esc(item.title) + '</h3>' +
       (item.note ? '<p>' + esc(item.note) + '</p>' : '') +
@@ -236,7 +236,7 @@ function giftPage(room, reveal) {
     return heading + '<div class="gift-layout"><section class="panel envelope envelope-intro">' + intro + '</section></div>';
   }
   const { recipient, wishlist, bought, received, hasSanta } = state.gift;
-  const card = '<span class="envelope-card paper">' + avatar(recipient.avatar) + '<span class="envelope-card-label">' + t('Вы дарите подарок') +
+  const card = '<span class="panel envelope-card">' + avatar(recipient.avatar) + '<span class="envelope-card-label">' + t('Вы дарите подарок') +
     '</span><span class="envelope-recipient" tabindex="-1" role="heading" aria-level="2">' +
     (recipient.deleted ? t('Игрок удалён') : esc(recipient.name)) + '</span></span>';
   return heading + '<div class="gift-layout' + (reveal ? ' is-revealing' : '') + '"><section class="panel envelope envelope-result">' + envelopeArt(card, reveal) + '<p>' +
@@ -284,11 +284,11 @@ function localInput(date) {
 }
 
 function wishRow(item = {}) {
-  return '<div class="wish-entry paper"><div class="wish-name"><label>' + t('Желание') + '<input name="title" maxlength="100" value="' + esc(item.title) +
+  return '<div class="panel wish-entry"><div class="wish-name"><label>' + t('Желание') + '<input name="title" maxlength="100" value="' + esc(item.title) +
     '" placeholder="' + t('Например, тёплые носки') + '"></label><button type="button" class="close" data-action="remove-wish" aria-label="' + t('Удалить желание') + '">' + icon('close') + '</button></div>' +
     '<div class="wish-photo-row"><div class="wish-photo-thumb"><img class="wish-preview" alt="' + t('Фото желания') + '"' +
     (item.photo ? ' src="' + esc(item.photo) + '"' : ' hidden') + '>' + icon('gift') + '</div>' +
-    '<div class="wish-photo-actions"><label class="button paper-outline photo-picker">' + icon('photo') +
+    '<div class="wish-photo-actions"><label class="button outline photo-picker">' + icon('photo') +
     '<span class="photo-picker-text">' + (item.photo ? t('Заменить фото') : t('Добавить фото')) + '</span>' +
     '<input type="file" class="wish-photo-input" accept="image/jpeg,image/png,image/webp"></label>' +
     '<button type="button" class="button quiet remove-photo" data-action="remove-photo"' + (item.photo ? '' : ' hidden') +
