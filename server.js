@@ -122,45 +122,27 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
     return gift;
   }
 
-  async function api(request, path) {
+  async function createSession(request) {
+    const body = await readJson(request);
+    let me;
+    let initialLocale;
+    if (demo && Number.isInteger(body.demo) && demoPlayers[body.demo]) {
+      const sample = demoPlayers[body.demo];
+      me = store.player('demo:' + body.demo, null, sample.name, sample.avatar);
+    } else if (token) {
+      const user = verifyTelegram(body.initData, token);
+      demand(user, 401, 'Откройте игру внутри Telegram, чтобы войти.');
+      me = store.player('tg:' + user.id, String(user.id), field(user.first_name, 40) || 'Санта', demoPlayers[0].avatar);
+      initialLocale = normalizeLanguage(user.language_code);
+    }
+    demand(me, 401, 'Выберите профиль для входа.');
+    const locale = body.locale ? normalizeLanguage(body.locale) : me.locale ?? initialLocale;
+    if (locale && locale !== me.locale) run('UPDATE players SET locale = ? WHERE id = ?', locale, me.id);
+    return { token: store.session(me.id), player: displayPlayer(me) };
+  }
+
+  function profileApi(request, path, me, { write, writeJson }) {
     const { method } = request;
-    if (method === 'GET' && path === '/api/config') {
-      return { demo, telegram: Boolean(token), demoPlayers: demo ? demoPlayers : [] };
-    }
-    if (method === 'POST' && path === '/api/session') {
-      const body = await readJson(request);
-      let me;
-      let initialLocale;
-      if (demo && Number.isInteger(body.demo) && demoPlayers[body.demo]) {
-        const sample = demoPlayers[body.demo];
-        me = store.player('demo:' + body.demo, null, sample.name, sample.avatar);
-      } else if (token) {
-        const user = verifyTelegram(body.initData, token);
-        demand(user, 401, 'Откройте игру внутри Telegram, чтобы войти.');
-        me = store.player('tg:' + user.id, String(user.id), field(user.first_name, 40) || 'Санта', demoPlayers[0].avatar);
-        initialLocale = normalizeLanguage(user.language_code);
-      }
-      demand(me, 401, 'Выберите профиль для входа.');
-      const locale = body.locale ? normalizeLanguage(body.locale) : me.locale ?? initialLocale;
-      if (locale && locale !== me.locale) run('UPDATE players SET locale = ? WHERE id = ?', locale, me.id);
-      return { token: store.session(me.id), player: displayPlayer(me) };
-    }
-    const auth = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
-    const me = auth && store.authenticate(auth);
-    demand(me, 401, 'Войдите в игру ещё раз.');
-
-    function write(action) {
-      return transaction(() => {
-        demand(store.authenticate(auth), 401, 'Войдите в игру ещё раз.');
-        return action();
-      });
-    }
-
-    async function writeJson(action, limit) {
-      const body = await readJson(request, limit);
-      return write(() => action(body));
-    }
-
     if (path === '/api/profile/language' && method === 'PUT') return writeJson(({ locale }) => {
       demand(['ru', 'kk', 'en'].includes(locale), 400, 'Выберите поддерживаемый язык.');
       run('UPDATE players SET locale = ? WHERE id = ?', locale, me.id);
@@ -205,6 +187,156 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
         return { ok: true };
       });
     }
+    demand(false, 404, 'Страница не найдена.');
+  }
+
+  function roomChat(request, id, me, writeJson) {
+    const { method } = request;
+    const room = roomFor(id, me);
+    const params = new URL(request.url, 'http://local').searchParams;
+    const side = params.get('side');
+    demand(['giving', 'receiving'].includes(side), 400, 'Выберите диалог.');
+    const gift = giftFor(room, me, side);
+    const other = side === 'giving' ? gift.recipient : gift.giver;
+    if (method === 'GET') {
+      const sync = params.get('sync') === '1';
+      const after = sync ? Number(params.get('after') ?? 0) : 0;
+      demand(Number.isSafeInteger(after) && after >= 0, 400, 'Выберите диалог.');
+      const counterpartDeleted = sync && get('SELECT deleted FROM players WHERE id = ?', other).deleted;
+      const canSend = !room.outcome && !counterpartDeleted;
+      const messages = counterpartDeleted ? [] : all(`SELECT id, side, text, sentAt FROM messages
+        WHERE room = ? AND giver = ? AND id > ? ORDER BY id DESC LIMIT 100`, id, gift.giver, after)
+        .reverse().map((message) => ({ id: message.id, mine: message.side === side, text: message.text, sentAt: message.sentAt }));
+      if (!sync) return messages;
+      return { canSend, messages,
+        ...(room.outcome ? { outcome: room.outcome } : {}),
+        ...(counterpartDeleted ? { counterpartDeleted: true } : {}),
+      };
+    }
+    return writeJson((body) => {
+      demandOpen(roomFor(id, me));
+      const text = field(body.text, 1500);
+      demand(text, 400, 'Введите сообщение.');
+      demand(!get('SELECT deleted FROM players WHERE id = ?', other).deleted, 409, 'Участник удалил свой профиль.');
+      run('INSERT INTO messages(room, giver, side, text, sentAt) VALUES(?,?,?,?,?)',
+        id, gift.giver, side, text, new Date().toISOString());
+      if (token) queue('chat:' + randomUUID(), id, other, 'У вас новое сообщение в Тайном Санте.');
+      return { ok: true };
+    });
+  }
+
+  function roomApi(request, id, action, me, { write, writeJson }) {
+    const { method } = request;
+    if (!action && method === 'GET') {
+      const summary = new URL(request.url, 'http://local').searchParams.get('summary') === '1';
+      return roomView(roomFor(id, me), me, !summary);
+    }
+    if (action === 'outcome' && method === 'PUT') return writeJson(({ outcome }) => {
+      const room = roomFor(id, me);
+      demand(room.host === me.id, 403, 'Это действие доступно организатору.');
+      demand(['completed', 'cancelled'].includes(outcome), 400, 'Выберите итог игры.');
+      if (room.outcome === outcome) return { ok: true };
+      demandOpen(room);
+      demand(outcome !== 'completed' || room.drawn, 409, 'Сначала проведите жеребьёвку.');
+      run('UPDATE rooms SET outcome = ? WHERE id = ?', outcome, id);
+      run("DELETE FROM notices WHERE room = ? AND done = 0 AND (id LIKE 'gift:%' OR id LIKE 'draw:%')", id);
+      return { ok: true };
+    });
+    if (action === 'wishlist' && method === 'GET') {
+      roomFor(id, me);
+      return ownWishlist(id, me);
+    }
+    if (action === 'wishlist' && method === 'PUT') return writeJson((body) => {
+      demandOpen(roomFor(id, me));
+      const wishlist = cleanWishlist(body);
+      run('UPDATE members SET wishlist = ? WHERE room = ? AND player = ?', JSON.stringify(wishlist), id, me.id);
+      return { ok: true };
+    }, WISHLIST_LIMIT);
+    if (action === 'exclusions' && ['PUT', 'DELETE'].includes(method)) return writeJson(({ first, second }) => {
+      const room = roomFor(id, me);
+      demand(room.host === me.id, 403, 'Это действие доступно организатору.');
+      demandOpen(room);
+      demand(!room.drawn, 409, 'Жеребьёвка уже прошла.');
+      demand(typeof first === 'string' && typeof second === 'string' && first !== second, 400, 'Выберите двух разных игроков.');
+      const [one, another] = [first, second].sort();
+      demand(get('SELECT COUNT(*) AS count FROM members WHERE room = ? AND player IN (?,?)', id, one, another).count === 2,
+        400, 'Оба игрока должны быть в комнате.');
+      if (method === 'DELETE') run('DELETE FROM exclusions WHERE room = ? AND first = ? AND second = ?', id, one, another);
+      else run('INSERT OR IGNORE INTO exclusions VALUES(?,?,?)', id, one, another);
+      return { ok: true };
+    });
+    if (action === 'draw' && method === 'POST') return write(() => {
+      const room = roomFor(id, me);
+      demand(room.host === me.id, 403, 'Жеребьёвку запускает организатор.');
+      demandOpen(room);
+      if (room.drawn) return { ok: true };
+      const players = all('SELECT player FROM members WHERE room = ?', id).map(({ player }) => player);
+      demand(players.length >= 3, 409, 'Для жеребьёвки нужны хотя бы три игрока.');
+      const exclusions = all('SELECT first, second FROM exclusions WHERE room = ?', id).map(({ first, second }) => [first, second]);
+      const pairs = drawNames(players, exclusions);
+      demand(pairs, 409, 'С этими исключениями распределить подарки не получается. Измените исключения или пригласите ещё игрока.');
+      for (const [giver, recipient] of pairs) {
+        run('INSERT INTO gifts(room, giver, recipient) VALUES(?,?,?)', id, giver, recipient);
+        if (token) {
+          queue('draw:' + id + ':' + giver, id, giver, 'Жеребьёвка прошла. Откройте свой конверт!');
+          queue('gift:' + id + ':' + giver, id, giver, 'Приближается вручение подарков!', Math.max(Date.now(), +new Date(room.giftAt) - DAY));
+        }
+      }
+      run('UPDATE rooms SET drawn = 1 WHERE id = ?', id);
+      return { ok: true };
+    });
+    if (action === 'gift' && method === 'GET') {
+      const room = roomFor(id, me);
+      demand(room.outcome !== 'cancelled', 409, 'Игра отменена');
+      const outgoing = giftFor(room, me, 'giving');
+      const incoming = giftFor(room, me, 'receiving');
+      const recipient = get('SELECT * FROM players WHERE id = ?', outgoing.recipient);
+      const { wishlist } = get('SELECT wishlist FROM members WHERE room = ? AND player = ?', id, recipient.id);
+      const giver = get('SELECT deleted FROM players WHERE id = ?', incoming.giver);
+      return { recipient: displayPlayer(recipient), wishlist: JSON.parse(wishlist ?? '{}'),
+        bought: Boolean(outgoing.bought), received: Boolean(incoming.received), hasSanta: !giver.deleted };
+    }
+    if (action === 'status' && method === 'PUT') return writeJson(({ status }) => {
+      const room = roomFor(id, me);
+      demandOpen(room);
+      demand(['bought', 'received'].includes(status), 400, 'Выберите статус подарка.');
+      giftFor(room, me, status === 'bought' ? 'giving' : 'receiving');
+      if (status === 'bought') run('UPDATE gifts SET bought = 1 WHERE room = ? AND giver = ?', room.id, me.id);
+      else run('UPDATE gifts SET received = 1 WHERE room = ? AND recipient = ?', room.id, me.id);
+      return { ok: true };
+    });
+    if (action === 'chat' && ['GET', 'POST'].includes(method)) {
+      return roomChat(request, id, me, writeJson);
+    }
+    demand(false, 404, 'Страница не найдена.');
+  }
+
+  async function api(request, path) {
+    const { method } = request;
+    if (method === 'GET' && path === '/api/config') {
+      return { demo, telegram: Boolean(token), demoPlayers: demo ? demoPlayers : [] };
+    }
+    if (method === 'POST' && path === '/api/session') return createSession(request);
+
+    const auth = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
+    const me = auth && store.authenticate(auth);
+    demand(me, 401, 'Войдите в игру ещё раз.');
+
+    function write(action) {
+      return transaction(() => {
+        demand(store.authenticate(auth), 401, 'Войдите в игру ещё раз.');
+        return action();
+      });
+    }
+
+    async function writeJson(action, limit) {
+      const body = await readJson(request, limit);
+      return write(() => action(body));
+    }
+
+    if (path === '/api/profile' || path.startsWith('/api/profile/')) {
+      return profileApi(request, path, me, { write, writeJson });
+    }
     if (path === '/api/rooms' && method === 'GET') return all(`SELECT rooms.id, title, budget, currency, drawAt, giftAt,
       drawn, outcome, host = ? AS host, (SELECT COUNT(*) FROM members WHERE room = rooms.id) AS count
       FROM rooms JOIN members ON members.room = rooms.id WHERE members.player = ? ORDER BY rooms.rowid DESC`, me.id, me.id);
@@ -242,117 +374,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
     const match = path.match(/^\/api\/rooms\/([a-f0-9-]+)(?:\/(wishlist|exclusions|draw|gift|chat|status|outcome))?$/);
     if (match) {
       const [, id, action] = match;
-      if (!action && method === 'GET') {
-        const summary = new URL(request.url, 'http://local').searchParams.get('summary') === '1';
-        return roomView(roomFor(id, me), me, !summary);
-      }
-      if (action === 'outcome' && method === 'PUT') return writeJson(({ outcome }) => {
-        const room = roomFor(id, me);
-        demand(room.host === me.id, 403, 'Это действие доступно организатору.');
-        demand(['completed', 'cancelled'].includes(outcome), 400, 'Выберите итог игры.');
-        if (room.outcome === outcome) return { ok: true };
-        demandOpen(room);
-        demand(outcome !== 'completed' || room.drawn, 409, 'Сначала проведите жеребьёвку.');
-        run('UPDATE rooms SET outcome = ? WHERE id = ?', outcome, id);
-        run("DELETE FROM notices WHERE room = ? AND done = 0 AND (id LIKE 'gift:%' OR id LIKE 'draw:%')", id);
-        return { ok: true };
-      });
-      if (action === 'wishlist' && method === 'GET') {
-        roomFor(id, me);
-        return ownWishlist(id, me);
-      }
-      if (action === 'wishlist' && method === 'PUT') return writeJson((body) => {
-        demandOpen(roomFor(id, me));
-        const wishlist = cleanWishlist(body);
-        run('UPDATE members SET wishlist = ? WHERE room = ? AND player = ?', JSON.stringify(wishlist), id, me.id);
-        return { ok: true };
-      }, WISHLIST_LIMIT);
-      if (action === 'exclusions' && ['PUT', 'DELETE'].includes(method)) return writeJson(({ first, second }) => {
-        const room = roomFor(id, me);
-        demand(room.host === me.id, 403, 'Это действие доступно организатору.');
-        demandOpen(room);
-        demand(!room.drawn, 409, 'Жеребьёвка уже прошла.');
-        demand(typeof first === 'string' && typeof second === 'string' && first !== second, 400, 'Выберите двух разных игроков.');
-        const [one, another] = [first, second].sort();
-        demand(get('SELECT COUNT(*) AS count FROM members WHERE room = ? AND player IN (?,?)', id, one, another).count === 2,
-          400, 'Оба игрока должны быть в комнате.');
-        if (method === 'DELETE') run('DELETE FROM exclusions WHERE room = ? AND first = ? AND second = ?', id, one, another);
-        else run('INSERT OR IGNORE INTO exclusions VALUES(?,?,?)', id, one, another);
-        return { ok: true };
-      });
-      if (action === 'draw' && method === 'POST') return write(() => {
-        const room = roomFor(id, me);
-        demand(room.host === me.id, 403, 'Жеребьёвку запускает организатор.');
-        demandOpen(room);
-        if (room.drawn) return { ok: true };
-        const players = all('SELECT player FROM members WHERE room = ?', id).map(({ player }) => player);
-        demand(players.length >= 3, 409, 'Для жеребьёвки нужны хотя бы три игрока.');
-        const exclusions = all('SELECT first, second FROM exclusions WHERE room = ?', id).map(({ first, second }) => [first, second]);
-        const pairs = drawNames(players, exclusions);
-        demand(pairs, 409, 'С этими исключениями распределить подарки не получается. Измените исключения или пригласите ещё игрока.');
-        for (const [giver, recipient] of pairs) {
-          run('INSERT INTO gifts(room, giver, recipient) VALUES(?,?,?)', id, giver, recipient);
-          if (token) {
-            queue('draw:' + id + ':' + giver, id, giver, 'Жеребьёвка прошла. Откройте свой конверт!');
-            queue('gift:' + id + ':' + giver, id, giver, 'Приближается вручение подарков!', Math.max(Date.now(), +new Date(room.giftAt) - DAY));
-          }
-        }
-        run('UPDATE rooms SET drawn = 1 WHERE id = ?', id);
-        return { ok: true };
-      });
-      if (action === 'gift' && method === 'GET') {
-        const room = roomFor(id, me);
-        demand(room.outcome !== 'cancelled', 409, 'Игра отменена');
-        const outgoing = giftFor(room, me, 'giving');
-        const incoming = giftFor(room, me, 'receiving');
-        const recipient = get('SELECT * FROM players WHERE id = ?', outgoing.recipient);
-        const { wishlist } = get('SELECT wishlist FROM members WHERE room = ? AND player = ?', id, recipient.id);
-        const giver = get('SELECT deleted FROM players WHERE id = ?', incoming.giver);
-        return { recipient: displayPlayer(recipient), wishlist: JSON.parse(wishlist ?? '{}'),
-          bought: Boolean(outgoing.bought), received: Boolean(incoming.received), hasSanta: !giver.deleted };
-      }
-      if (action === 'status' && method === 'PUT') return writeJson(({ status }) => {
-        const room = roomFor(id, me);
-        demandOpen(room);
-        demand(['bought', 'received'].includes(status), 400, 'Выберите статус подарка.');
-        giftFor(room, me, status === 'bought' ? 'giving' : 'receiving');
-        if (status === 'bought') run('UPDATE gifts SET bought = 1 WHERE room = ? AND giver = ?', room.id, me.id);
-        else run('UPDATE gifts SET received = 1 WHERE room = ? AND recipient = ?', room.id, me.id);
-        return { ok: true };
-      });
-      if (action === 'chat' && ['GET', 'POST'].includes(method)) {
-        const room = roomFor(id, me);
-        const params = new URL(request.url, 'http://local').searchParams;
-        const side = params.get('side');
-        demand(['giving', 'receiving'].includes(side), 400, 'Выберите диалог.');
-        const gift = giftFor(room, me, side);
-        const other = side === 'giving' ? gift.recipient : gift.giver;
-        if (method === 'GET') {
-          const sync = params.get('sync') === '1';
-          const after = sync ? Number(params.get('after') ?? 0) : 0;
-          demand(Number.isSafeInteger(after) && after >= 0, 400, 'Выберите диалог.');
-          const counterpartDeleted = sync && get('SELECT deleted FROM players WHERE id = ?', other).deleted;
-          const canSend = !room.outcome && !counterpartDeleted;
-          const messages = counterpartDeleted ? [] : all(`SELECT id, side, text, sentAt FROM messages
-            WHERE room = ? AND giver = ? AND id > ? ORDER BY id DESC LIMIT 100`, id, gift.giver, after)
-            .reverse().map((message) => ({ id: message.id, mine: message.side === side, text: message.text, sentAt: message.sentAt }));
-          if (!sync) return messages;
-          return { canSend, messages,
-            ...(room.outcome ? { outcome: room.outcome } : {}),
-            ...(counterpartDeleted ? { counterpartDeleted: true } : {}),
-          };
-        }
-        return writeJson((body) => {
-          demandOpen(roomFor(id, me));
-          const text = field(body.text, 1500);
-          demand(text, 400, 'Введите сообщение.');
-          demand(!get('SELECT deleted FROM players WHERE id = ?', other).deleted, 409, 'Участник удалил свой профиль.');
-          run('INSERT INTO messages(room, giver, side, text, sentAt) VALUES(?,?,?,?,?)',
-            id, gift.giver, side, text, new Date().toISOString());
-          if (token) queue('chat:' + randomUUID(), id, other, 'У вас новое сообщение в Тайном Санте.');
-          return { ok: true };
-        });
-      }
+      return roomApi(request, id, action, me, { write, writeJson });
     }
     demand(false, 404, 'Страница не найдена.');
   }
