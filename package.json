@@ -13,9 +13,11 @@
     "telegram:setup": "node --env-file-if-exists=.env telegram.js",
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "build": "npm run typecheck && vite build"
+    "build": "npm run typecheck && vite build",
+    "db:import": "node --env-file-if-exists=.env scripts/import-sqlite.js"
   },
   "dependencies": {
+    "pg": "8.22.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
