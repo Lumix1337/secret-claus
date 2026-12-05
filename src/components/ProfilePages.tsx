@@ -1,7 +1,7 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import type { Language } from '../../shared/i18n.ts';
 import { useText } from '../locale';
-import type { Config, Profile } from '../types';
+import type { Config, NotificationPrefs, Profile } from '../types';
 import type { Theme } from '../useAppearance';
 import { Icon } from './Icon';
 import { Avatar, Button } from './ui';
@@ -142,17 +142,26 @@ interface SettingsProps {
   theme: Theme;
   snow: boolean;
   notifications: boolean;
+  notificationPrefs: NotificationPrefs;
   onBack: () => void;
   onLanguage: (language: Language) => void;
   onTheme: (theme: Theme) => void;
   onSnow: (snow: boolean) => void;
   onDemo: (index: number) => void;
   onNotifications: () => void;
+  onNotificationPrefs: (prefs: NotificationPrefs) => void;
   onDelete: () => void;
 }
 
-export function SettingsPage({ config, busy, theme, snow, notifications, onBack, onLanguage, onTheme, onSnow, onDemo, onNotifications, onDelete }: SettingsProps) {
+const notificationOptions: [keyof NotificationPrefs, string, string][] = [
+  ['draw', 'Жеребьёвка и раскрытие', 'Когда пройдут жеребьёвка или раскрытие пар.'],
+  ['chat', 'Сообщения и благодарности', 'Новые сообщения в анонимном чате и отзывы о подарке.'],
+  ['gift', 'Напоминание о вручении', 'За сутки до назначенной даты вручения.'],
+];
+
+export function SettingsPage({ config, busy, theme, snow, notifications, notificationPrefs, onBack, onLanguage, onTheme, onSnow, onDemo, onNotifications, onNotificationPrefs, onDelete }: SettingsProps) {
   const { t } = useText();
+  const anyNotificationOn = notificationPrefs.draw || notificationPrefs.chat || notificationPrefs.gift;
   return <>
     <div className="settings-title">
       <Button tone="quiet" className="back-link" onClick={onBack}><Icon name="chevron" />{t('К профилю')}</Button>
@@ -193,8 +202,27 @@ export function SettingsPage({ config, busy, theme, snow, notifications, onBack,
         <div className="setting-row">
           <div className="setting-icon"><Icon name="bell" /></div>
           <div className="setting-copy"><strong>Telegram</strong><p>{t('Жеребьёвка, сообщения и напоминания о вручении.')}</p></div>
-          {notifications ? <span className="setting-status"><Icon name="check" />{t('Включены')}</span>
-            : <Button data-action="notifications" onClick={onNotifications}>{t('Включить')}</Button>}
+          {notifications ? <span className={'setting-status' + (anyNotificationOn ? '' : ' is-muted')}>
+            {anyNotificationOn && <Icon name="check" />}{t(anyNotificationOn ? 'Включены' : 'Выключены')}
+          </span> : <Button data-action="notifications" onClick={onNotifications}>{t('Включить')}</Button>}
+        </div>
+        <div className="notify-prefs">
+          {notificationOptions.map(([key, title, description]) => {
+            const id = 'notify-' + key;
+            return <div className="setting-row" key={key}>
+              <div className="setting-copy">
+                <strong id={id + '-title'}>{t(title)}</strong>
+                <p id={id + '-desc'}>{t(description)}</p>
+              </div>
+              <label className="switch" htmlFor={id}>
+                <input id={id} type="checkbox" role="switch" data-action="notify-pref" data-value={key}
+                  aria-labelledby={id + '-title'} aria-describedby={id + '-desc'}
+                  disabled={busy} checked={notificationPrefs[key]}
+                  onChange={(event) => onNotificationPrefs({ ...notificationPrefs, [key]: event.currentTarget.checked })} />
+                <span aria-hidden="true" />
+              </label>
+            </div>;
+          })}
         </div>
       </section>}
       {config.demo && <section className="panel settings-panel"><h2>{t('Локальное демо')}</h2>
