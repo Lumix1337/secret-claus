@@ -215,6 +215,27 @@ test('invited players can complete an anonymous exchange with the organizer', as
   });
   await request(path + '/gift', third.token);
 
+  await request(path, third.token, 'DELETE', undefined, 403);
+  await request(path, outsider.token, 'DELETE', undefined, 404);
+  assert.equal((await request(path, second.token)).outcome, 'completed');
+  await request(path, second.token, 'DELETE');
+  await request(path, second.token, 'DELETE', undefined, 404);
+  await request(path + '/gift', third.token, 'GET', undefined, 404);
+  await request('/join', outsider.token, 'POST', { code }, 404);
+  assert(!(await request('/rooms', third.token)).some((room) => room.id === id));
+  assert.equal((await request('/profile', third.token)).id, third.player.id);
+
+  const db = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    for (const table of ['members', 'exclusions', 'gifts', 'messages', 'notices']) {
+      assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE room = ?`).get(id).count, 0, table);
+    }
+    assert(db.prepare('SELECT 1 FROM rooms WHERE code = ?').get('SNOW26'));
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  } finally {
+    db.close();
+  }
+
   const cancelRoom = async (drawn) => {
     const { id: roomId } = await request('/rooms', second.token, 'POST', {
       title: 'Отмена игры', budget: 10000, currency: 'KZT', drawAt, giftAt,
@@ -241,7 +262,26 @@ test('invited players can complete an anonymous exchange with the organizer', as
     } finally {
       db.close();
     }
+    await request(roomPath, second.token, 'DELETE');
+    await request(roomPath, second.token, 'GET', undefined, 404);
   };
   await cancelRoom(false);
   await cancelRoom(true);
+
+  const active = await request('/rooms', second.token, 'POST', {
+    title: 'Активная игра', budget: 10000, currency: 'KZT', drawAt, giftAt,
+  });
+  const activePath = '/rooms/' + active.id;
+  const activeRoom = await request(activePath, second.token);
+  await request('/join', third.token, 'POST', { code: activeRoom.code });
+  await request(activePath + '/exclusions', second.token, 'PUT', { first: second.player.id, second: third.player.id });
+  assert.equal((await request(activePath, second.token)).exclusions.length, 1);
+  await request(activePath, second.token, 'DELETE');
+  assert(!(await request('/rooms', second.token)).some((room) => room.id === active.id));
+  const activeDb = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    assert.equal(activeDb.prepare('SELECT COUNT(*) AS count FROM exclusions WHERE room = ?').get(active.id).count, 0);
+  } finally {
+    activeDb.close();
+  }
 });

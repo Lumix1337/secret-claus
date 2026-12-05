@@ -53,9 +53,10 @@ interface RoomProps {
   onWish: () => void;
   onExclusions: () => void;
   onOutcome: (outcome: GameOutcome) => void;
+  onDelete: () => void;
 }
 
-export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWish, onExclusions, onOutcome }: RoomProps) {
+export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWish, onExclusions, onOutcome, onDelete }: RoomProps) {
   const { t, date, money, count } = useText();
   const reminderKey = 'santa.keep-open.' + room.id;
   const [reminderDismissed, setReminderDismissed] = useState(() => sessionStorage.getItem(reminderKey) === '1');
@@ -68,7 +69,7 @@ export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWis
   const canDraw = canManage && !drawn && activePlayers.length >= 3;
   const everyoneReceived = progress && progress.total > 0 && progress.received === progress.total;
   const showFinishPrompt = canManage && everyoneReceived && !reminderDismissed;
-  const showAside = canManage || progress;
+  const showAside = room.host || progress;
   const facts: [IconName, string, string][] = [
     ['gift', t('Бюджет подарка'), money(room)],
     ['calendar', t('Жеребьёвка'), date(room.drawAt, room.drawDay)],
@@ -151,15 +152,20 @@ export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWis
         </section>
       </div>
       {showAside && <aside className="room-aside">
-        {canManage && <section className="panel details">
+        {room.host && <section className="panel details">
           <h2>{t('Управление игрой')}</h2>
           <div className="detail-actions">
-            {!drawn && !canDraw && <p className="field-note">{t('Для жеребьёвки нужны хотя бы три игрока.')}</p>}
-            {!drawn && <Button tone="outline" data-action="exclusions" onClick={onExclusions}>
-              {t('Исключения')}{room.exclusions.length ? ' · ' + count(room.exclusions.length) : ''}
-            </Button>}
-            {drawn && !showFinishPrompt && <Button tone="primary" onClick={() => onOutcome('completed')}>{t('Завершить игру')}</Button>}
-            <Button tone="danger" onClick={() => onOutcome('cancelled')}>{t('Отменить игру')}</Button>
+            {canManage && <>
+              {!drawn && !canDraw && <p className="field-note">{t('Для жеребьёвки нужны хотя бы три игрока.')}</p>}
+              {!drawn && <Button tone="outline" data-action="exclusions" onClick={onExclusions}>
+                {t('Исключения')}{room.exclusions.length ? ' · ' + count(room.exclusions.length) : ''}
+              </Button>}
+              {drawn && !showFinishPrompt && <Button tone="primary" onClick={() => onOutcome('completed')}>{t('Завершить игру')}</Button>}
+              <Button tone="danger" onClick={() => onOutcome('cancelled')}>{t('Отменить игру')}</Button>
+            </>}
+            <Button tone={outcome ? 'danger' : 'outline'} data-action="delete-room" disabled={busy} onClick={onDelete}>
+              {t('Удалить игру')}
+            </Button>
           </div>
         </section>}
         {progress && <section className="panel details progress"><h2>{t('Прогресс обмена')}</h2><dl>

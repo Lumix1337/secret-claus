@@ -118,6 +118,15 @@ export function openStore(path, demo) {
     return id;
   }
 
+  function deleteRoom(id) {
+    run('DELETE FROM messages WHERE room = ?', id);
+    run('DELETE FROM gifts WHERE room = ?', id);
+    run('DELETE FROM exclusions WHERE room = ?', id);
+    run('DELETE FROM notices WHERE room = ?', id);
+    run('DELETE FROM members WHERE room = ?', id);
+    run('DELETE FROM rooms WHERE id = ?', id);
+  }
+
   const queue = (id, room, playerId, message, due = Date.now()) =>
     run('INSERT OR IGNORE INTO notices(id, room, player, text, due) VALUES(?,?,?,?,?)', id, room, playerId, message, due);
 
@@ -142,5 +151,5 @@ export function openStore(path, demo) {
     run("INSERT INTO metadata VALUES('demo')");
   });
 
-  return { database, get, all, run, transaction, player, session, authenticate, createRoom, queue };
+  return { database, get, all, run, transaction, player, session, authenticate, createRoom, deleteRoom, queue };
 }
