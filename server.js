@@ -33,25 +33,15 @@ function displayPlayer(player) {
   return { id: player.id, name: player.name, avatar: JSON.parse(player.avatar), deleted: Boolean(player.deleted) };
 }
 
-function parseNotifyPrefs(raw) {
-  const defaults = { draw: true, chat: true, gift: true };
-  if (typeof raw !== 'string' || !raw) return defaults;
+function notificationsEnabled(raw) {
+  if (typeof raw !== 'string' || !raw) return true;
   try {
     const parsed = JSON.parse(raw);
-    return {
-      draw: typeof parsed?.draw === 'boolean' ? parsed.draw : true,
-      chat: typeof parsed?.chat === 'boolean' ? parsed.chat : true,
-      gift: typeof parsed?.gift === 'boolean' ? parsed.gift : true,
-    };
+    if (typeof parsed?.enabled === 'boolean') return parsed.enabled;
+    return parsed?.draw !== false || parsed?.chat !== false || parsed?.gift !== false;
   } catch {
-    return defaults;
+    return true;
   }
-}
-
-function noticeCategory(noticeId) {
-  if (noticeId.startsWith('chat:') || noticeId.startsWith('thanks:')) return 'chat';
-  if (noticeId.startsWith('gift:')) return 'gift';
-  return 'draw';
 }
 
 function validatePhoto(photo, message) {
@@ -102,8 +92,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
   const store = openStore(databasePath, demo);
   const { get, all, run, transaction } = store;
   function queue(id, room, playerId, message, due = Date.now()) {
-    const prefs = parseNotifyPrefs(get('SELECT notifyPrefs FROM players WHERE id = ?', playerId)?.notifyPrefs);
-    if (!prefs[noticeCategory(id)]) return;
+    if (!notificationsEnabled(get('SELECT notifyPrefs FROM players WHERE id = ?', playerId)?.notifyPrefs)) return;
     store.queue(id, room, playerId, message, due);
   }
   const inviteLink = (code) => token ? 'https://t.me/' + botUsername + '?start=i_' + code : '/?invite=' + code;
@@ -273,11 +262,9 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       run('UPDATE players SET locale = ? WHERE id = ?', locale, me.id);
       return { ok: true };
     });
-    if (path === '/api/profile/notifications' && method === 'PUT') return writeJson((body) => {
-      const { draw, chat, gift } = body;
-      demand(typeof draw === 'boolean' && typeof chat === 'boolean' && typeof gift === 'boolean',
-        400, 'Выберите настройки уведомлений.');
-      run('UPDATE players SET notifyPrefs = ? WHERE id = ?', JSON.stringify({ draw, chat, gift }), me.id);
+    if (path === '/api/profile/notifications' && method === 'PUT') return writeJson(({ enabled }) => {
+      demand(typeof enabled === 'boolean', 400, 'Выберите настройки уведомлений.');
+      run('UPDATE players SET notifyPrefs = ? WHERE id = ?', JSON.stringify({ enabled }), me.id);
       return { ok: true };
     });
     if (path === '/api/profile/wishlist' && method === 'PUT') return writeJson((body) => {
@@ -286,7 +273,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
     }, WISHLIST_LIMIT);
     if (path === '/api/profile') {
       if (method === 'GET') {
-        const profile = { ...displayPlayer(me), locale: me.locale, notifications: parseNotifyPrefs(me.notifyPrefs) };
+        const profile = { ...displayPlayer(me), locale: me.locale, notificationsEnabled: notificationsEnabled(me.notifyPrefs) };
         if (new URL(request.url, 'http://local').searchParams.get('summary') === '1') return profile;
         return { ...profile, wishlist: JSON.parse(get('SELECT defaults FROM players WHERE id = ?', me.id).defaults) };
       }
@@ -611,7 +598,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
         WHERE notices.done = 0 AND notices.due <= ? AND players.telegram IS NOT NULL ORDER BY notices.due LIMIT 10`, Date.now());
       for (const notice of pending) {
         if (!get('SELECT 1 FROM notices WHERE id = ? AND done = 0', notice.id)) continue;
-        if (!parseNotifyPrefs(notice.notifyPrefs)[noticeCategory(notice.id)]) {
+        if (!notificationsEnabled(notice.notifyPrefs)) {
           run('UPDATE notices SET done = 1 WHERE id = ?', notice.id);
           continue;
         }

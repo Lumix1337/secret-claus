@@ -51,10 +51,10 @@ function MainView({ game, appearance }: { game: Game; appearance: Appearance }) 
     onCharacter={() => game.showModal({ kind: 'character', profile: me })}
     onWishlist={() => void game.readWishlist(true)} onSettings={() => void game.view('settings')} />;
   if (view === 'settings' && config) return <SettingsPage config={config} theme={appearance.theme} snow={appearance.snow} notifications={notifications}
-    notificationPrefs={me?.notifications ?? { draw: true, chat: true, gift: true }}
+    notificationsEnabled={me?.notificationsEnabled ?? true}
     busy={game.busy} onBack={() => void game.view('profile')} onLanguage={game.language} onSnow={appearance.changeSnow}
     onTheme={appearance.changeTheme} onDemo={game.demo} onNotifications={game.notifications}
-    onNotificationPrefs={game.notificationPrefs} onDelete={() => game.showModal({ kind: 'delete' })} />;
+    onToggleNotifications={game.toggleNotifications} onDelete={() => game.showModal({ kind: 'delete' })} />;
   if (view === 'rooms' || !room || !me) return <RoomsPage rooms={rooms} busy={game.busy}
     onCreate={() => game.showModal({ kind: 'create' })} onJoin={() => game.showModal({ kind: 'join' })} onRoom={game.room} />;
   if (view === 'room') return <RoomPage key={room.id} room={room} playerId={me.id} busy={game.busy} onView={game.view}

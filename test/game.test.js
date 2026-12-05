@@ -550,7 +550,7 @@ test('organizer can edit open rooms, scheduled auto-draw runs at drawAt, and joi
   assert.ok(Number(limited.headers.get('Retry-After')) >= 1);
 });
 
-test('players can toggle Telegram notification categories in profile settings', async (t) => {
+test('players can toggle Telegram notifications on and off in profile settings', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'santa-notify-test-'));
   const databasePath = join(directory, 'game.sqlite');
   const server = makeServer({ databasePath, demo: true, token: 'notification-test', botUsername: 'test_bot' });
@@ -574,11 +574,11 @@ test('players can toggle Telegram notification categories in profile settings', 
   }
 
   const [host, second, third] = await Promise.all([0, 1, 2].map((demo) => request('/session', null, 'POST', { demo })));
-  assert.deepEqual((await request('/profile?summary=1', host.token)).notifications, { draw: true, chat: true, gift: true });
+  assert.equal((await request('/profile?summary=1', host.token)).notificationsEnabled, true);
 
-  await request('/profile/notifications', second.token, 'PUT', { draw: 'yes', chat: false, gift: true }, 400);
-  await request('/profile/notifications', second.token, 'PUT', { draw: true, chat: false, gift: false });
-  assert.deepEqual((await request('/profile?summary=1', second.token)).notifications, { draw: true, chat: false, gift: false });
+  await request('/profile/notifications', second.token, 'PUT', { enabled: 'no' }, 400);
+  await request('/profile/notifications', second.token, 'PUT', { enabled: false });
+  assert.equal((await request('/profile?summary=1', second.token)).notificationsEnabled, false);
 
   const drawAt = new Date(Date.now() + 86400000).toISOString();
   const giftAt = new Date(Date.now() + 86400000 * 2).toISOString();
@@ -596,11 +596,21 @@ test('players can toggle Telegram notification categories in profile settings', 
 
   const db = new DatabaseSync(databasePath, { readOnly: true });
   try {
-    const secondNotices = db.prepare('SELECT id FROM notices WHERE player = ?').all(second.player.id).map(({ id }) => id);
-    assert.ok(secondNotices.some((noticeId) => noticeId.startsWith('draw:')));
-    assert.equal(secondNotices.some((noticeId) => noticeId.startsWith('gift:')), false);
-    assert.equal(secondNotices.some((noticeId) => noticeId.startsWith('chat:')), false);
+    assert.deepEqual(db.prepare('SELECT id FROM notices WHERE player = ?').all(second.player.id), []);
+    assert.ok(db.prepare('SELECT id FROM notices WHERE player = ?').all(host.player.id).length > 0);
   } finally {
     db.close();
+  }
+
+  await request('/profile/notifications', second.token, 'PUT', { enabled: true });
+  assert.equal((await request('/profile?summary=1', second.token)).notificationsEnabled, true);
+  await request(path + '/chat?side=giving', santaOfSecond.token, 'POST', { text: 'Теперь со звуком' });
+
+  const dbAfter = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    const notices = dbAfter.prepare('SELECT id FROM notices WHERE player = ?').all(second.player.id).map(({ id }) => id);
+    assert.ok(notices.some((noticeId) => noticeId.startsWith('chat:')));
+  } finally {
+    dbAfter.close();
   }
 });

@@ -24,15 +24,9 @@ export interface Player {
   avatar: Look;
   deleted: boolean;
 }
-export interface NotificationPrefs {
-  draw: boolean;
-  chat: boolean;
-  gift: boolean;
-}
-
 export interface Profile extends Player {
   locale: Language | null;
-  notifications?: NotificationPrefs;
+  notificationsEnabled?: boolean;
 }
 export type ProfileChanges = Pick<Player, 'name' | 'avatar'>;
 
