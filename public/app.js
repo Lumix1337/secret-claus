@@ -80,7 +80,7 @@ function languagePicker() {
     '" aria-pressed="' + (code === language) + '" aria-label="' + name + '" lang="' + code + '">' + label + '</button>').join('') + '</div>';
 }
 
-function render() {
+function render(revealGift = false) {
   if (!state.me) {
     app.innerHTML = '<main class="signin"><div class="signin-card panel">' + brand() +
       '<h1>' + t('Зимняя почта') + '</h1>' + (state.config?.demo
@@ -103,7 +103,7 @@ function render() {
   else if (view === 'settings') main = settingsPage();
   else if (view === 'rooms' || !room) main = roomsPage();
   else if (view === 'room') main = roomPage(room);
-  else if (view === 'gift') main = giftPage(room);
+  else if (view === 'gift') main = giftPage(room, revealGift);
   else main = chatPage(room);
   app.innerHTML = '<div class="shell"><aside class="sidebar">' + brand() + '<nav aria-label="' + t('Основная навигация') + '">' + tabs + '</nav>' +
     '<div class="side-footer">' + (config.demo ? '<span class="demo-pill"><i></i> ' + t('Локальное демо') + '</span>' : '') + '</div></aside>' +
@@ -123,36 +123,48 @@ function roomsPage() {
 }
 
 function roomPage(room) {
-  const ready = room.participants.filter((player) => player.ready).length;
+  const activePlayers = room.participants.filter((player) => !player.deleted);
+  const ready = activePlayers.filter((player) => player.ready).length;
+  const ownWishlistReady = activePlayers.some((player) => player.id === state.me.id && player.ready);
   const stage = room.drawn ? t('Жеребьёвка прошла') : t('Подготовка');
-  return '<section class="hero"><canvas id="winter" width="800" height="390" aria-hidden="true"></canvas><div class="hero-copy">' +
-    '<span class="stage"><i></i>' + stage + '</span><h1>' + esc(room.title) + '</h1><p>' +
-    (room.drawn ? t('Конверты готовы. Самое время узнать, кому достанется ваш подарок.') :
-      t('Соберите друзей и заполните вишлисты, чтобы обмен получился по-настоящему личным.')) +
-    '</p><div class="hero-actions">' + (room.drawn
-      ? button('view', icon('mail') + t('Мой конверт'), 'primary', 'gift')
-      : button('invite', icon('link') + t('Пригласить друзей'), 'primary') +
-        (room.host && room.participants.length >= 3 ? button('draw', t('Провести жеребьёвку'), 'hero-secondary') : '')) +
-    '</div></div></section>' +
-    '<div class="room-grid"><div class="room-main"><section class="panel roster"><div class="section-head"><div><h2>' + t('В комнате') + ' <span class="count">' +
-    count(room.participants.length) + '</span></h2><p>' +
-    t('Готовые вишлисты: {ready} из {total}', { ready: count(ready), total: count(room.participants.length) }) + '</p></div>' +
-    button('view', t('Мой персонаж'), 'outline', 'profile') + '</div><div class="people">' + room.participants.map((player) =>
-      '<div class="person"><div class="player-art">' + avatar(player.avatar) + '</div><strong>' + (player.deleted ? t('Игрок удалён') : esc(player.name)) +
-      '</strong><small>' + (player.id === state.me.id ? t('Вы') : player.id === room.hostId ? t('Организатор') : player.deleted ? t('Покинул игру') : t('Участник')) +
-      '</small></div>').join('') + '</div></section>' +
-    '<section class="panel todo"><span class="todo-icon">' + icon('list') + '</span><div><h2>' + t('Мой вишлист') + '</h2><p>' + t('Подскажите Санте, что вас порадует.') + '</p></div>' +
-      button('wishlist', t('Редактировать')) + '</section></div>' +
-    '<aside class="room-aside"><section class="panel details"><h2>' + t('Детали игры') + '</h2><dl>' +
-    '<div><dt>' + t('Бюджет подарка') + '</dt><dd>' + money(room) + '</dd></div><div><dt>' + t('Жеребьёвка') + '</dt><dd>' + date(room.drawAt, room.drawDay) +
-    '</dd></div><div><dt>' + t('Вручение') + '</dt><dd>' + date(room.giftAt, room.giftDay) + '</dd></div></dl>' +
-    (!room.drawn && room.host
-      ? '<div class="detail-actions">' + (room.participants.length < 3 ? '<p class="field-note">' + t('Для жеребьёвки нужны хотя бы три игрока.') + '</p>' : '') +
-        button('exclusions', t('Исключения') + (room.exclusions.length ? ' · ' + room.exclusions.length : ''), 'outline') + '</div>'
-      : '') + '</section>' +
-    (room.progress ? '<section class="panel details progress"><h2>' + t('Прогресс обмена') + '</h2><dl><div><dt>' + t('Куплено') + '</dt><dd>' +
+  const canDraw = !room.drawn && room.host && activePlayers.length >= 3;
+  const nextAction = room.drawn
+    ? button('view', icon('mail') + t('Мой конверт'), 'primary', 'gift')
+    : (canDraw ? button('draw', icon('shuffle') + t('Провести жеребьёвку'), 'primary') : '') +
+      button('invite', icon('link') + t('Пригласить друзей'), canDraw ? 'hero-secondary' : 'primary');
+  const facts = [
+    ['gift', t('Бюджет подарка'), money(room)],
+    ['calendar', t('Жеребьёвка'), date(room.drawAt, room.drawDay)],
+    ['calendar', t('Вручение'), date(room.giftAt, room.giftDay)],
+  ];
+  const organizer = !room.drawn && room.host
+    ? '<section class="panel details"><h2>' + t('Управление игрой') + '</h2><div class="detail-actions">' +
+      (canDraw ? '' :
+        '<p class="field-note">' + t('Для жеребьёвки нужны хотя бы три игрока.') + '</p>') +
+      button('exclusions', t('Исключения') + (room.exclusions.length ? ' · ' + room.exclusions.length : ''), 'outline') + '</div></section>'
+    : '';
+  const progress = room.progress ? '<section class="panel details progress"><h2>' + t('Прогресс обмена') + '</h2><dl><div><dt>' + t('Куплено') + '</dt><dd>' +
       t('{done} из {total}', { done: count(room.progress.bought), total: count(room.progress.total) }) + '</dd></div><div><dt>' + t('Получено') + '</dt><dd>' +
-      t('{done} из {total}', { done: count(room.progress.received), total: count(room.progress.total) }) + '</dd></div></dl></section>' : '') + '</aside></div>';
+      t('{done} из {total}', { done: count(room.progress.received), total: count(room.progress.total) }) + '</dd></div></dl></section>' : '';
+  return '<section class="hero"><canvas id="winter" width="800" height="390" aria-hidden="true"></canvas><div class="hero-copy">' +
+    '<span class="stage"><i></i>' + stage + '</span><h1>' + esc(room.title) + '</h1><div class="hero-actions">' + nextAction + '</div></div></section>' +
+    '<dl class="room-facts paper">' + facts.map(([symbol, label, value]) => '<div><span class="room-fact-icon">' + icon(symbol) +
+      '</span><dt>' + label + '</dt><dd>' + value + '</dd></div>').join('') + '</dl>' +
+    '<div class="room-grid' + (organizer || progress ? ' with-aside' : '') + '"><div class="room-main">' +
+    '<section class="paper room-wishlist"><span class="room-wish-icon">' + icon('list') + '</span><div><h2>' + t('Мой вишлист') + '</h2><p>' +
+      (ownWishlistReady ? t('Вишлист заполнен') : t('Подскажите Санте, что вас порадует.')) + '</p></div>' +
+      button('wishlist', ownWishlistReady ? t('Редактировать') : t('Заполнить'), 'paper-button') + '</section>' +
+    '<section class="panel roster"><div class="section-head"><div><h2>' + t('Участники') + ' <span class="count">' +
+      count(activePlayers.length) + '</span></h2><p>' + t('Готовые вишлисты: {ready} из {total}', { ready: count(ready), total: count(activePlayers.length) }) +
+      '</p></div>' + button('view', t('Мой персонаж'), 'outline', 'profile') + '</div><div class="people">' + room.participants.map((player) => {
+        const role = player.deleted ? t('Покинул игру') : player.id === room.hostId
+          ? (player.id === state.me.id ? t('Вы') + ' · ' : '') + t('Организатор')
+          : player.id === state.me.id ? t('Вы') : t('Участник');
+        return '<div class="person"><div class="player-art">' + avatar(player.avatar) +
+          (player.ready && !player.deleted ? '<span class="person-ready" role="img" aria-label="' + t('Вишлист заполнен') + '">' + icon('check') + '</span>' : '') +
+          '</div><strong>' + (player.deleted ? t('Игрок удалён') : esc(player.name)) + '</strong><small>' + role + '</small></div>';
+      }).join('') + '</div></section></div>' +
+    (organizer || progress ? '<aside class="room-aside">' + organizer + progress + '</aside>' : '') + '</div>';
 }
 
 function profilePage() {
@@ -197,26 +209,40 @@ function roomHeading(title, room) {
 
 function wishesView(wishlist) {
   const items = wishlist?.items ?? [];
-  return (items.length ? '<ul class="wish-list">' + items.map((item) => '<li>' +
-      (item.photo ? '<img class="wish-card-photo" src="' + esc(item.photo) + '" alt="' + t('Фото желания:') + ' ' + esc(item.title) + '">' : '') +
-      '<strong>' + esc(item.title) + '</strong>' +
+  return (items.length ? '<ul class="wish-list">' + items.map((item) => '<li class="paper wish-card">' +
+      '<div class="wish-card-media">' + (item.photo ? '<img src="' + esc(item.photo) + '" alt="" loading="lazy">' : icon('gift')) + '</div>' +
+      '<div class="wish-card-copy"><h3>' + esc(item.title) + '</h3>' +
       (item.note ? '<p>' + esc(item.note) + '</p>' : '') +
-      (item.url ? '<a href="' + esc(item.url) + '" target="_blank" rel="noopener noreferrer">' + t('Открыть ссылку ↗') + '</a>' : '') + '</li>').join('') +
-      '</ul>' : '<p>' + t('У получателя пока нет желаний в списке.') + '</p>') +
+      (item.url ? '<a href="' + esc(item.url) + '" target="_blank" rel="noopener noreferrer">' + t('Открыть ссылку ↗') + '</a>' : '') + '</div></li>').join('') +
+      '</ul>' : '<p class="wishlist-empty">' + t('У получателя пока нет желаний в списке.') + '</p>') +
     (wishlist?.avoid ? '<p class="avoid"><strong>' + t('Что не дарить') + '</strong> ' + esc(wishlist.avoid) + '</p>' : '');
 }
 
-function giftPage(room) {
+function envelopeArt(card = '', reveal = false) {
+  return '<span class="envelope-art' + (card ? ' is-open' : '') + (reveal ? ' is-opening' : '') + '">' +
+    '<span class="envelope-back" aria-hidden="true"></span>' + card + '<span class="envelope-pocket" aria-hidden="true"></span>' +
+    '<span class="envelope-flap" aria-hidden="true"></span><span class="envelope-seal" aria-hidden="true">' + icon('gift') + '</span></span>';
+}
+
+function giftPage(room, reveal) {
   const heading = roomHeading(t('Мой конверт'), room);
-  if (!room.drawn) return heading + empty(t('Конверт ещё закрыт'), t('Он появится здесь после жеребьёвки.'),
-    button('view', t('Вернуться в комнату'), 'secondary', 'room'));
-  if (!state.opened.has(room.id)) return heading + '<div class="empty panel envelope"><div class="letter-art" aria-hidden="true"><span>' + icon('gift') + '</span></div>' +
-    '<h2>' + t('Ваш конверт готов') + '</h2><p>' + t('Откройте его, чтобы узнать, кому вы дарите подарок.') + '</p>' + button('open-gift', t('Открыть конверт'), 'primary') + '</div>';
+  if (!state.opened.has(room.id)) {
+    const intro = room.drawn
+      ? '<h2>' + t('Ваш конверт готов') + '</h2><p>' + t('Откройте его, чтобы узнать, кому вы дарите подарок.') + '</p>' +
+        '<button type="button" class="envelope-trigger" data-action="open-gift">' + envelopeArt() +
+        '<span class="button primary">' + t('Открыть конверт') + '</span></button>'
+      : '<h2>' + t('Конверт ещё закрыт') + '</h2><p>' + t('Он появится здесь после жеребьёвки.') + '</p>' + envelopeArt() +
+        button('view', t('Вернуться в комнату'), 'secondary', 'room');
+    return heading + '<div class="gift-layout"><section class="panel envelope envelope-intro">' + intro + '</section></div>';
+  }
   const { recipient, wishlist, bought, received, hasSanta } = state.gift;
-  return heading +
-    '<div class="profile-layout"><div class="panel portrait">' + avatar(recipient.avatar) +
-    '<p>' + t('Вы дарите подарок') + '</p><h2>' + (recipient.deleted ? t('Игрок удалён') : esc(recipient.name)) + '</h2><p>' + money(room) + ' · ' + date(room.giftAt, room.giftDay) +
-    '</p>' + (recipient.deleted ? '<p>' + t('Получатель удалил профиль.') + '</p>' : button('side', t('Написать получателю'), 'primary', 'giving')) + '</div><div>' +
+  const card = '<span class="envelope-card paper">' + avatar(recipient.avatar) + '<span class="envelope-card-label">' + t('Вы дарите подарок') +
+    '</span><span class="envelope-recipient" tabindex="-1" role="heading" aria-level="2">' +
+    (recipient.deleted ? t('Игрок удалён') : esc(recipient.name)) + '</span></span>';
+  return heading + '<div class="gift-layout' + (reveal ? ' is-revealing' : '') + '"><section class="panel envelope envelope-result">' + envelopeArt(card, reveal) + '<p>' +
+    money(room) + ' · ' + date(room.giftAt, room.giftDay) + '</p>' +
+    (recipient.deleted ? '<p>' + t('Получатель удалил профиль.') + '</p>' : button('side', t('Написать получателю'), 'primary', 'giving')) +
+    '</section><div class="gift-support">' +
     '<section class="panel details gift-details"><h2>' + t('Вишлист получателя') + '</h2>' + wishesView(wishlist) + '</section>' +
     '<section class="panel details gift-details"><h2>' + t('Статусы подарков') + '</h2><div class="detail-actions">' +
     (bought ? '<div class="complete">✓ ' + t('Подарок куплен') + '</div>' : recipient.deleted ? '' : button('status', t('Отметить покупку'), 'secondary', 'bought')) +
@@ -258,24 +284,25 @@ function localInput(date) {
 }
 
 function wishRow(item = {}) {
-  return '<div class="wish-entry"><div class="wish-name"><label>' + t('Желание') + '<input name="title" maxlength="100" value="' + esc(item.title) +
+  return '<div class="wish-entry paper"><div class="wish-name"><label>' + t('Желание') + '<input name="title" maxlength="100" value="' + esc(item.title) +
     '" placeholder="' + t('Например, тёплые носки') + '"></label><button type="button" class="close" data-action="remove-wish" aria-label="' + t('Удалить желание') + '">' + icon('close') + '</button></div>' +
-    '<label>' + t('Комментарий') + '<input name="note" maxlength="350" value="' + esc(item.note) + '" placeholder="' + t('Размер, цвет или детали') + '"></label>' +
-    '<label>' + t('Ссылка') + '<input type="url" name="url" maxlength="1200" value="' + esc(item.url) + '" placeholder="https://…"></label>' +
-    '<div class="wish-photo-row"><img class="wish-preview" alt="' + t('Фото желания') + '"' + (item.photo ? ' src="' + esc(item.photo) + '"' : ' hidden') +
-    '><div class="wish-photo-actions"><label class="button outline photo-picker">' + icon('photo') +
+    '<div class="wish-photo-row"><div class="wish-photo-thumb"><img class="wish-preview" alt="' + t('Фото желания') + '"' +
+    (item.photo ? ' src="' + esc(item.photo) + '"' : ' hidden') + '>' + icon('gift') + '</div>' +
+    '<div class="wish-photo-actions"><label class="button paper-outline photo-picker">' + icon('photo') +
     '<span class="photo-picker-text">' + (item.photo ? t('Заменить фото') : t('Добавить фото')) + '</span>' +
     '<input type="file" class="wish-photo-input" accept="image/jpeg,image/png,image/webp"></label>' +
     '<button type="button" class="button quiet remove-photo" data-action="remove-photo"' + (item.photo ? '' : ' hidden') +
-    '>' + t('Убрать фото') + '</button></div></div><p class="wish-photo-status" role="status" hidden></p></div>';
+    '>' + t('Убрать фото') + '</button></div></div><p class="wish-photo-status" role="status" hidden></p>' +
+    '<label>' + t('Комментарий') + '<input name="note" maxlength="350" value="' + esc(item.note) + '" placeholder="' + t('Размер, цвет или детали') + '"></label>' +
+    '<label>' + t('Ссылка') + '<input type="url" name="url" maxlength="1200" value="' + esc(item.url) + '" placeholder="https://…"></label></div>';
 }
 
 function wishlistModal(wishlist, personal) {
   const { items = [], avoid = '' } = wishlist;
-  modal(personal ? t('Личный вишлист') : t('Вишлист для этой игры'), '<form data-form="' + (personal ? 'defaults' : 'wishlist') + '">' +
+  modal(personal ? t('Личный вишлист') : t('Вишлист для этой игры'), '<form class="wishlist-form" data-form="' + (personal ? 'defaults' : 'wishlist') + '">' +
     (personal ? '<p>' + t('Предлагается при заполнении вишлиста для новой игры.') + '</p>' : '<p>' + t('После жеребьёвки этот список увидит ваш Санта.') + '</p>') +
     '<div class="wish-entries">' + (items.length ? items.map(wishRow).join('') : wishRow()) + '</div>' +
-    button('add-wish', '＋ ' + t('Добавить желание'), 'quiet') + '<label>' + t('Что не дарить') + '<textarea name="avoid" maxlength="350" rows="2">' +
+    button('add-wish', icon('plus') + t('Добавить желание'), 'outline') + '<label>' + t('Что не дарить') + '<textarea name="avoid" maxlength="350" rows="2">' +
     esc(avoid) + '</textarea></label><button class="button primary" type="submit">' + t('Сохранить вишлист') + '</button></form>');
 }
 
@@ -537,7 +564,8 @@ async function handleClick(control) {
     case 'open-gift':
       state.gift = await api(route + '/gift');
       state.opened.add(room.id);
-      render();
+      render(true);
+      app.querySelector('.envelope-recipient').focus({ preventScroll: true });
       break;
     case 'status':
       await api(route + '/status', 'PUT', { status: value });
