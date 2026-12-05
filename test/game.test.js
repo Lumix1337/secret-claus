@@ -613,4 +613,80 @@ test('players can toggle Telegram notifications on and off in profile settings',
   } finally {
     dbAfter.close();
   }
+
+  // Disabling notifications immediately suppresses already-due pending notices so re-enabling does not fire stale alerts.
+  await request('/profile/notifications', second.token, 'PUT', { enabled: false });
+  const dbMuted = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    const pending = dbMuted.prepare('SELECT id FROM notices WHERE player = ? AND done = 0 AND due <= ?')
+      .all(second.player.id, Date.now());
+    assert.deepEqual(pending, []);
+  } finally {
+    dbMuted.close();
+  }
+});
+
+test('audit regressions: live santaBought, chat otherHead, deleted-counterpart status, and proxy rate-limit IP', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'santa-audit-test-'));
+  const databasePath = join(directory, 'game.sqlite');
+  const server = makeServer({ databasePath, demo: true, rateLimits: { join: 10, session: 4, chat: 10 } });
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port + '/api';
+
+  async function request(path, token, method = 'GET', body, status = 200, extraHeaders = {}) {
+    const response = await fetch(base + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }), ...extraHeaders },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const result = await response.json();
+    assert.equal(response.status, status, JSON.stringify(result));
+    return result;
+  }
+
+  // Rightmost X-Forwarded-For IP cannot be bypassed by spoofing leftmost entries.
+  const [host, second, third] = await Promise.all([0, 1, 2].map((demo) => request('/session', null, 'POST', { demo })));
+  await request('/session', null, 'POST', { demo: 0 }, 200, { 'X-Forwarded-For': '10.0.0.1, 203.0.113.9' });
+  await request('/session', null, 'POST', { demo: 0 }, 200, { 'X-Forwarded-For': '10.0.0.2, 203.0.113.9' });
+  await request('/session', null, 'POST', { demo: 0 }, 200, { 'X-Forwarded-For': '10.0.0.3, 203.0.113.9' });
+  await request('/session', null, 'POST', { demo: 0 }, 200, { 'X-Forwarded-For': '10.0.0.4, 203.0.113.9' });
+  await request('/session', null, 'POST', { demo: 0 }, 429, { 'X-Forwarded-For': '10.0.0.5, 203.0.113.9' });
+
+  const drawAt = new Date(Date.now() + 86400000).toISOString();
+  const giftAt = new Date(Date.now() + 86400000 * 2).toISOString();
+  const { id } = await request('/rooms', host.token, 'POST', {
+    title: 'Проверка багов', budget: 5000, currency: 'KZT', drawAt, giftAt,
+  });
+  const path = '/rooms/' + id;
+  const { code } = await request(path, host.token);
+  await Promise.all([second, third].map(({ token }) => request('/join', token, 'POST', { code })));
+  await request(path + '/draw', host.token, 'POST');
+
+  const players = [host, second, third];
+  const gifts = await Promise.all(players.map(({ token }) => request(path + '/gift', token)));
+  const santaOfSecond = players[gifts.findIndex((gift) => gift.recipient.id === second.player.id)];
+  const recipientOfSecond = players.find(({ player }) => player.id === gifts[1].recipient.id);
+
+  // Room summary exposes santaBought so non-host polling refreshes the opened envelope live.
+  assert.equal((await request(path + '?summary=1', second.token)).santaBought, false);
+  await request(path + '/status', santaOfSecond.token, 'PUT', { status: 'bought' });
+  assert.equal((await request(path + '?summary=1', second.token)).santaBought, true);
+
+  // Chat sync exposes otherHead so the unread badge on the opposite chat tab updates while in chat.
+  await request(path + '/chat?side=giving', santaOfSecond.token, 'POST', { text: 'Привет от Санты' });
+  const givingSync = await request(path + '/chat?side=giving&sync=1&after=0', second.token);
+  assert.ok(Number.isSafeInteger(givingSync.otherHead) && givingSync.otherHead > 0);
+  const receivingSync = await request(path + '/chat?side=receiving&sync=1&after=0', second.token);
+  assert.equal(receivingSync.otherHead ?? 0, 0);
+
+  // Marking bought or received is rejected with 409 when the counterpart deleted their account.
+  await request('/profile', recipientOfSecond.token, 'DELETE');
+  await request(path + '/status', second.token, 'PUT', { status: 'bought' }, 409);
+  await request('/profile', santaOfSecond.token, 'DELETE');
+  await request(path + '/status', second.token, 'PUT', { status: 'received' }, 409);
 });

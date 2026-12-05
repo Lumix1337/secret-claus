@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatGameDate } from '../shared/i18n.ts';
-import { reconcileOpenedGift, toGameListItem, unreadChatSides, upsertRoomSummary } from '../src/game-state.ts';
+import { chatSeenStorageKey, reconcileOpenedGift, toGameListItem, unreadChatSides, upsertRoomSummary } from '../src/game-state.ts';
 
 const baseAvatar = { hero: 'fox', color: 'peach', accessory: 'scarf' };
 const deletedAvatar = { hero: 'bear', color: 'lavender', accessory: 'none' };
@@ -96,4 +96,15 @@ test('unreadChatSides flags only sides whose incoming message id exceeds the las
   assert.deepEqual(unreadChatSides(room, (side) => seen[side]), { giving: false, receiving: true, any: true });
   assert.deepEqual(unreadChatSides(sampleRoom({ outcome: 'cancelled', chatHeads: { giving: 12, receiving: 5 } }), () => 0),
     { giving: false, receiving: false, any: false });
+});
+
+test('chatSeenStorageKey isolates read markers by player id, room id, and chat side', () => {
+  const playerA = chatSeenStorageKey('p1', 'room-2', 'giving');
+  const playerB = chatSeenStorageKey('p2', 'room-2', 'giving');
+  const otherSide = chatSeenStorageKey('p1', 'room-2', 'receiving');
+  assert.notEqual(playerA, playerB);
+  assert.notEqual(playerA, otherSide);
+  assert.match(playerA, /p1/);
+  assert.match(playerA, /room-2/);
+  assert.match(playerA, /giving/);
 });

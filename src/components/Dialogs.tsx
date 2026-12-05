@@ -211,7 +211,8 @@ export function CreateForm({ busy, onCreate }: { busy: boolean; onCreate: (detai
 export function EditRoomForm({ room, busy, onSave }: { room: Room; busy: boolean; onSave: (details: GameDetails) => void }) {
   const { t, count, fullDate, language } = useText();
   const [today] = useState(() => localDay(new Date()));
-  const [draw, setDraw] = useState(room.drawDay ?? localDay(new Date(room.drawAt)));
+  const initialDraw = room.drawDay ?? localDay(new Date(room.drawAt));
+  const [draw, setDraw] = useState(initialDraw);
   const [gift, setGift] = useState(room.giftDay ?? localDay(new Date(room.giftAt)));
   const [autoDraw, setAutoDraw] = useState(Boolean(room.autoDraw));
   const [error, setError] = useState<{ field: InvalidField; message: string } | null>(null);
@@ -246,6 +247,7 @@ export function EditRoomForm({ room, busy, onSave }: { room: Room; busy: boolean
     });
   }
 
+  const drawMin = initialDraw.length === 10 && initialDraw < today ? initialDraw : today;
   const giftMin = draw.length === 10 && draw >= today ? draw : today;
 
   return <form ref={form} className="create-form" data-form="edit-room" noValidate onSubmit={submit}
@@ -268,7 +270,7 @@ export function EditRoomForm({ room, busy, onSave }: { room: Room; busy: boolean
           <Icon name="calendar" />
         </span>
         <input id="edit-draw" className="date-picker-native" aria-invalid={error?.field === 'drawAt' || undefined}
-          type="date" name="drawAt" min={today} required value={draw}
+          type="date" name="drawAt" min={drawMin} required value={draw}
           onClick={(event) => openNativePicker(event.currentTarget)} onChange={(event) => {
             const next = event.currentTarget.value;
             setDraw(next);

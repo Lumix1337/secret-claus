@@ -41,6 +41,10 @@ export function reconcileOpenedGift(room: Room, gift: Gift | null): Gift | null 
   return { ...gift, recipient, wishlist };
 }
 
+export function chatSeenStorageKey(playerId: string, roomId: string, side: Side): string {
+  return 'santa.chat.seen.' + playerId + '.' + roomId + '.' + side;
+}
+
 export function unreadChatSides(room: Room | null, getSeen: (side: Side) => number) {
   if (!room || !room.drawn || room.outcome === 'cancelled' || !room.chatHeads) {
     return { giving: false, receiving: false, any: false };
