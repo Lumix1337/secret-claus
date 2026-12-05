@@ -1,3 +1,5 @@
+import type { Look } from '../shared/character-choices.ts';
+
 const palettes = {
   peach: ['#f7a26d', '#c46449', '#ffe0b8'],
   mint: ['#95d5b3', '#569d88', '#e1f5ce'],
@@ -10,7 +12,7 @@ const winterWear = {
   b: '#29283e', v: '#8956bd', l: '#e5cafa', w: '#724735', n: '#e5a374',
   m: '#2c8276', q: '#9de6c4', g: '#f7c055',
 };
-const classicIcons = {
+const classicIcons: Partial<Record<Look['accessory'], string[]>> = {
   scarf: [
     '................',
     '................',
@@ -49,7 +51,7 @@ const classicIcons = {
   ],
 };
 
-const accessories = {
+const accessories: Partial<Record<Look['accessory'], { left: number; top: number; pixels: string[]; eyeAligned?: boolean }>> = {
   scarf: { left: 4, top: 12, pixels: ['rrrrrrrr', 'rrrrrssr', '.....ss.', '.....hh.'] },
   hat: { left: 3, top: 0, pixels: ['....cc....', '..rrrrrr..', '.rrrrrrrr.', '.rrrrrrrr.', 'cccccccccc'] },
   glasses: {
@@ -122,7 +124,7 @@ const faces = {
   ],
 };
 
-function paintSprite(ctx, sprite, colors, x, y, unit) {
+function paintSprite(ctx: CanvasRenderingContext2D, sprite: string[], colors: Record<string, string>, x: number, y: number, unit: number) {
   sprite.forEach((row, r) => Array.from(row).forEach((value, c) => {
     if (!colors[value]) return;
     ctx.fillStyle = colors[value];
@@ -130,7 +132,7 @@ function paintSprite(ctx, sprite, colors, x, y, unit) {
   }));
 }
 
-export function character(ctx, avatar, x, y, unit) {
+function character(ctx: CanvasRenderingContext2D, avatar: Look, x: number, y: number, unit: number) {
   const [main, dark, cream] = palettes[avatar.color] ?? palettes.peach;
   const colors = { a: main, d: dark, c: cream, k: '#1b2534', g: '#f4ac55', p: '#e7978c', w: '#785040', r: '#c9504f' };
   paintSprite(ctx, faces[avatar.hero] ?? faces.fox, colors, x, y, unit);
@@ -140,39 +142,43 @@ export function character(ctx, avatar, x, y, unit) {
   paintSprite(ctx, accessory.pixels, winterWear, x + accessory.left * unit, y + (accessory.top + eyeOffset) * unit, unit);
 }
 
-export function paint(root) {
-  for (const canvas of root.querySelectorAll('canvas[data-character]')) {
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    character(ctx, JSON.parse(canvas.dataset.character), 16, 10, 6);
-  }
-  for (const canvas of root.querySelectorAll('canvas[data-accessory]')) {
-    const ctx = canvas.getContext('2d');
-    const key = canvas.dataset.accessory;
-    const sprite = classicIcons[key] ?? accessories[key].pixels;
-    const width = Math.max(...sprite.map((row) => row.length));
-    paintSprite(ctx, sprite, winterWear, Math.floor((16 - width) / 2) * 6, Math.floor((16 - sprite.length) / 2) * 6, 6);
-  }
-  for (const canvas of root.querySelectorAll('canvas[data-swatch]')) {
-    const ctx = canvas.getContext('2d');
-    const [main, dark, light] = palettes[canvas.dataset.swatch];
-    ctx.fillStyle = dark;
-    ctx.fillRect(14, 18, 44, 36);
-    ctx.fillStyle = main;
-    ctx.fillRect(21, 10, 44, 36);
-    ctx.fillStyle = light;
-    ctx.fillRect(29, 16, 15, 5);
-  }
-  const canvas = root.querySelector('#winter');
-  if (!canvas) return;
+export function paintCharacter(canvas: HTMLCanvasElement, look: Look) {
   const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  character(ctx, look, 16, 10, 6);
+}
+
+export function paintAccessory(canvas: HTMLCanvasElement, key: Look['accessory']) {
+  const ctx = canvas.getContext('2d');
+  const sprite = classicIcons[key] ?? accessories[key]?.pixels;
+  if (!ctx || !sprite) return;
+  const width = Math.max(...sprite.map((row) => row.length));
+  paintSprite(ctx, sprite, winterWear, Math.floor((16 - width) / 2) * 6, Math.floor((16 - sprite.length) / 2) * 6, 6);
+}
+
+export function paintSwatch(canvas: HTMLCanvasElement, color: Look['color']) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const [main, dark, light] = palettes[color];
+  ctx.fillStyle = dark;
+  ctx.fillRect(14, 18, 44, 36);
+  ctx.fillStyle = main;
+  ctx.fillRect(21, 10, 44, 36);
+  ctx.fillStyle = light;
+  ctx.fillRect(29, 16, 15, 5);
+}
+
+export function paintWinter(canvas: HTMLCanvasElement) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
   const width = canvas.width;
   const height = canvas.height;
-  const fill = (color, x, y, w, h) => {
+  const fill = (color: string | CanvasGradient, x: number, y: number, w: number, h: number) => {
     ctx.fillStyle = color;
     ctx.fillRect(x, y, w, h);
   };
-  const path = (color, points) => {
+  const path = (color: string, points: [number, number][]) => {
     ctx.fillStyle = color;
     ctx.beginPath();
     points.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y));
@@ -196,7 +202,7 @@ export function paint(root) {
   }
   path('#5b5047', [[0,270],[143,221],[239,247],[382,182],[550,251],[645,200],[800,250],[800,390],[0,390]]);
   path('#776858', [[0,284],[152,275],[279,227],[405,292],[533,238],[677,267],[800,238],[800,390],[0,390]]);
-  function pine(x, y, scale, dark, light) {
+  function pine(x: number, y: number, scale: number, dark: string, light: string) {
     for (let i = 0; i < 4; i++) {
       const top = y + i * scale * 0.43;
       const radius = scale * (0.35 + i * 0.14);
@@ -212,7 +218,7 @@ export function paint(root) {
   pine(722, 151, 88, '#133637', '#356360');
   pine(665, 192, 66, '#24504e', '#52796e');
   pine(179, 200, 64, '#24504e', '#52796e');
-  const party = [
+  const party: [number, number, number, Look][] = [
     [248, 238, 6, { hero: 'bear', color: 'mint', accessory: 'hat' }],
     [345, 194, 9, { hero: 'fox', color: 'peach', accessory: 'scarf' }],
     [488, 236, 6, { hero: 'penguin', color: 'lavender', accessory: 'scarf' }],

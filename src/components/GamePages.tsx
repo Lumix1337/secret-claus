@@ -1,0 +1,133 @@
+import { useText } from '../locale';
+import type { GameListItem, Room, View } from '../types';
+import { Icon, type IconName } from './Icon';
+import { Avatar, Button, Empty, WinterCanvas } from './ui';
+
+interface RoomsProps {
+  rooms: GameListItem[];
+  busy: boolean;
+  onJoin: () => void;
+  onCreate: () => void;
+  onRoom: (id: string) => void;
+}
+
+export function RoomsPage({ rooms, busy, onJoin, onCreate, onRoom }: RoomsProps) {
+  const { t, money, count } = useText();
+  return <>
+    <div className="page-title">
+      <div><h1>{t('Мои игры')}</h1></div>
+      <div className="page-actions">
+        <Button tone="outline" data-action="join" onClick={onJoin}>{t('Вступить по коду')}</Button>
+        {rooms.length > 0 && <Button tone="primary" data-action="create" onClick={onCreate}><Icon name="plus" />{t('Новая игра')}</Button>}
+      </div>
+    </div>
+    {rooms.length ? <div className="room-list">
+      {rooms.map((room) => <button key={room.id} type="button" className="game-card panel" data-action="room"
+        data-value={room.id} disabled={busy} onClick={() => onRoom(room.id)}>
+        <span className="game-icon"><Icon name="gift" /></span>
+        <span><strong>{room.title}</strong><small>
+          {t('Игроков: {count}', { count: count(room.count) })} · {money(room)} · {t(room.drawn ? 'Жеребьёвка прошла' : 'Подготовка')}
+        </small></span>
+        <span className="game-arrow"><Icon name="arrow" /></span>
+      </button>)}
+    </div> : <Empty title={t('У вас пока нет игр')} description={t('Создайте комнату и пригласите друзей.')}>
+      <Button tone="primary" data-action="create" onClick={onCreate}>{t('Создать игру')}</Button>
+    </Empty>}
+  </>;
+}
+
+interface RoomProps {
+  room: Room;
+  playerId: string;
+  busy: boolean;
+  onView: (view: View) => void;
+  onInvite: () => void;
+  onDraw: () => void;
+  onWish: () => void;
+  onExclusions: () => void;
+}
+
+export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWish, onExclusions }: RoomProps) {
+  const { t, date, money, count } = useText();
+  const players = room.participants.filter((player) => !player.deleted);
+  const ready = players.filter((player) => player.ready).length;
+  const ownReady = players.some((player) => player.id === playerId && player.ready);
+  const organizer = room.host && !room.drawn;
+  const canDraw = organizer && players.length >= 3;
+  const facts: [IconName, string, string][] = [
+    ['gift', t('Бюджет подарка'), money(room)],
+    ['calendar', t('Жеребьёвка'), date(room.drawAt, room.drawDay)],
+    ['calendar', t('Вручение'), date(room.giftAt, room.giftDay)],
+  ];
+
+  return <>
+    <section className="hero">
+      <WinterCanvas />
+      <div className="hero-copy">
+        <span className="stage"><i />{t(room.drawn ? 'Жеребьёвка прошла' : 'Подготовка')}</span>
+        <h1>{room.title}</h1>
+        <div className="hero-actions">
+          {room.drawn ? <Button tone="primary" data-action="view" data-value="gift" onClick={() => onView('gift')}>
+            <Icon name="mail" />{t('Мой конверт')}
+          </Button> : <>
+            {canDraw && <Button tone="primary" data-action="draw" onClick={onDraw}><Icon name="shuffle" />{t('Провести жеребьёвку')}</Button>}
+            <Button tone={canDraw ? 'hero-secondary' : 'primary'} data-action="invite" onClick={onInvite}>
+              <Icon name="link" />{t('Пригласить друзей')}
+            </Button>
+          </>}
+        </div>
+      </div>
+    </section>
+    <dl className="panel room-facts">
+      {facts.map(([symbol, label, value]) => <div key={label}>
+        <span className="room-fact-icon"><Icon name={symbol} /></span><dt>{label}</dt><dd>{value}</dd>
+      </div>)}
+    </dl>
+    <div className={'room-grid' + (organizer || room.progress ? ' with-aside' : '')}>
+      <div className="room-main">
+        <section className="panel room-wishlist">
+          <span className="room-wish-icon"><Icon name="list" /></span>
+          <div><h2>{t('Мой вишлист')}</h2><p>{t(ownReady ? 'Вишлист заполнен' : 'Подскажите Санте, что вас порадует.')}</p></div>
+          <Button tone={ownReady ? 'secondary' : 'primary'} data-action="wishlist" disabled={busy} onClick={onWish}>
+            {t(ownReady ? 'Редактировать' : 'Заполнить')}
+          </Button>
+        </section>
+        <section className="panel roster">
+          <div className="section-head">
+            <div><h2>{t('Участники')} <span className="count">{count(players.length)}</span></h2>
+              <p>{t('Готовые вишлисты: {ready} из {total}', { ready: count(ready), total: count(players.length) })}</p>
+            </div>
+            <Button tone="outline" data-action="view" data-value="profile" onClick={() => onView('profile')}>{t('Мой персонаж')}</Button>
+          </div>
+          <div className="people">{room.participants.map((player) => {
+            const role = player.deleted ? t('Покинул игру') : player.id === room.hostId
+              ? (player.id === playerId ? t('Вы') + ' · ' : '') + t('Организатор')
+              : t(player.id === playerId ? 'Вы' : 'Участник');
+            return <div className="person" key={player.id}>
+              <div className="player-art">
+                <Avatar {...player.avatar} />
+                {player.ready && !player.deleted && <span className="person-ready" role="img" aria-label={t('Вишлист заполнен')}><Icon name="check" /></span>}
+              </div>
+              <strong>{player.deleted ? t('Игрок удалён') : player.name}</strong><small>{role}</small>
+            </div>;
+          })}</div>
+        </section>
+      </div>
+      {(organizer || room.progress) && <aside className="room-aside">
+        {organizer && <section className="panel details">
+          <h2>{t('Управление игрой')}</h2>
+          <div className="detail-actions">
+            {!canDraw && <p className="field-note">{t('Для жеребьёвки нужны хотя бы три игрока.')}</p>}
+            <Button tone="outline" data-action="exclusions" onClick={onExclusions}>
+              {t('Исключения')}{room.exclusions.length ? ' · ' + count(room.exclusions.length) : ''}
+            </Button>
+          </div>
+        </section>}
+        {room.progress && <section className="panel details progress"><h2>{t('Прогресс обмена')}</h2><dl>
+          <div><dt>{t('Куплено')}</dt><dd>{t('{done} из {total}', { done: count(room.progress.bought), total: count(room.progress.total) })}</dd></div>
+          <div><dt>{t('Получено')}</dt><dd>{t('{done} из {total}', { done: count(room.progress.received), total: count(room.progress.total) })}</dd></div>
+        </dl></section>}
+      </aside>}
+    </div>
+  </>;
+}

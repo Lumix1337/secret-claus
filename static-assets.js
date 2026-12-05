@@ -13,12 +13,23 @@ function acceptsGzip(header = '') {
   return (encodings.get('gzip') ?? encodings.get('*') ?? 0) > 0;
 }
 
-export function staticAssets(assets) {
+function assetFor(path) {
+  if (path === '/') return { filename: 'index.html', type: 'text/html' };
+  if (/^\/fonts\/[\w-]+\.woff2$/.test(path)) return { filename: path.slice(1), type: 'font/woff2' };
+  const extension = path.match(/^\/assets\/[\w.-]+\.(js|css)$/)?.[1];
+  if (extension) return { filename: path.slice(1), type: extension === 'js' ? 'text/javascript' : 'text/css' };
+}
+
+export function staticAssets(directory) {
   const cache = new Map();
 
   async function serve(path, asset, request, response) {
-    const url = new URL('./public/' + asset.filename, import.meta.url);
-    const { size, mtimeMs, ctimeMs, ino } = await stat(url);
+    const url = new URL(asset.filename, directory);
+    const file = await stat(url).catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (!file?.isFile()) return false;
+    const { size, mtimeMs, ctimeMs, ino } = file;
     const version = [mtimeMs, ctimeMs, ino, size].join(':');
     const text = asset.type.startsWith('text/');
     let entry = cache.get(path);
@@ -55,10 +66,11 @@ export function staticAssets(assets) {
       response.setHeader('Content-Length', body.length);
       response.end(request.method === 'HEAD' ? undefined : body);
     }
+    return true;
   }
 
   return (path, request, response) => {
-    const asset = assets[path];
+    const asset = assetFor(path);
     if (asset && (request.method === 'GET' || request.method === 'HEAD')) return serve(path, asset, request, response);
   };
 }

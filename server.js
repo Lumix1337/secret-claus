@@ -1,29 +1,19 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { drawNames } from './draw.js';
 import { demoPlayers, openStore } from './store.js';
 import { botRequest, safeEqual, verifyTelegram } from './telegram.js';
-import { JPEG_PREFIX, MAX_PHOTO_CHARS } from './public/wishlist-photo.js';
-import { normalizeLanguage, translate } from './public/i18n.js';
-import { characterChoices } from './public/character-choices.js';
+import { JPEG_PREFIX, MAX_PHOTO_CHARS } from './shared/wishlist-limits.ts';
+import { normalizeLanguage, translate } from './shared/i18n.ts';
+import { characterChoices } from './shared/character-choices.ts';
 import { staticAssets } from './static-assets.js';
 
 const DAY = 86400000;
 const WISHLIST_LIMIT = 32768 + 12 * MAX_PHOTO_CHARS;
-const serveAsset = staticAssets(Object.fromEntries([
-  ['/', 'index.html', 'text/html'],
-  ['/app.js', 'app.js', 'text/javascript'],
-  ['/art.js', 'art.js', 'text/javascript'],
-  ['/character-choices.js', 'character-choices.js', 'text/javascript'],
-  ['/icons.js', 'icons.js', 'text/javascript'],
-  ['/snow.js', 'snow.js', 'text/javascript'],
-  ['/wishlist-photo.js', 'wishlist-photo.js', 'text/javascript'],
-  ['/i18n.js', 'i18n.js', 'text/javascript'],
-  ...['roboto-latin', 'roboto-cyrillic', 'roboto-cyrillic-ext', 'barlow-condensed-latin', 'roboto-condensed-cyrillic', 'roboto-condensed-cyrillic-ext']
-    .map((font) => ['/fonts/' + font + '.woff2', 'fonts/' + font + '.woff2', 'font/woff2']),
-  ['/style.css', 'style.css', 'text/css'],
-].map(([route, filename, type]) => [route, { filename, type }])));
+const frontend = new URL('./dist/', import.meta.url);
+const serveAsset = staticAssets(frontend);
 
 function demand(condition, status, message) {
   if (!condition) throw Object.assign(new Error(message), { status });
@@ -371,10 +361,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       response.setHeader('Referrer-Policy', 'no-referrer');
       response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data: blob:; base-uri 'none'; object-src 'none'; form-action 'self'");
       const staticResponse = serveAsset(pathname, request, response);
-      if (staticResponse) {
-        await staticResponse;
-        return;
-      }
+      if (staticResponse && await staticResponse) return;
       response.setHeader('Content-Type', 'application/json; charset=utf-8');
       response.setHeader('Cache-Control', 'no-store');
       if (pathname === '/telegram/webhook' && request.method === 'POST' && token && webhookSecret) {
@@ -423,6 +410,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     throw new Error('Укажите токен, username бота без @ и webhook secret длиной от 16 символов.');
   }
   if (!demo && URL.parse(publicUrl ?? '')?.protocol !== 'https:') throw new Error('Укажите PUBLIC_URL с HTTPS.');
+  if (!demo && !existsSync(new URL('index.html', frontend))) throw new Error('Соберите интерфейс командой npm run build.');
   makeServer({ databasePath: DATABASE_PATH || (demo ? './data/demo.sqlite' : './data/game.sqlite'), demo, token, botUsername, webhookSecret, publicUrl })
     .listen(Number(PORT), HOST, () => console.log('Тайный Санта: http://' + HOST + ':' + PORT + (demo ? ' (локальное демо)' : '')));
 }

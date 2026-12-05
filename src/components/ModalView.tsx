@@ -1,0 +1,64 @@
+import type { ReactNode } from 'react';
+import { useText } from '../locale';
+import type { useGame } from '../useGame';
+import { CreateForm, Dialog, ExclusionsForm, InviteDialog, JoinForm } from './Dialogs';
+import { CharacterForm, WishlistForm } from './ProfileDialogs';
+import { Button } from './ui';
+
+type Game = ReturnType<typeof useGame>;
+
+export default function ModalView({ game }: { game: Game }) {
+  const { t } = useText();
+  const { modal, modalError, room } = game.state;
+  const { busy } = game;
+  if (!modal) return null;
+  let title: string;
+  let contents: ReactNode;
+
+  switch (modal.kind) {
+    case 'create':
+      title = t('Новая игра');
+      contents = <CreateForm busy={busy} onCreate={game.create} />;
+      break;
+    case 'join':
+      title = t('Вступить в игру');
+      contents = <JoinForm code={modal.code} busy={busy} onJoin={game.join} />;
+      break;
+    case 'invite':
+      title = t('Пригласить друзей');
+      contents = <InviteDialog code={modal.code} url={modal.url} onNotice={game.announce} />;
+      break;
+    case 'draw':
+      title = t('Запустить жеребьёвку?');
+      contents = <>
+        <p>{t('После запуска каждый получит один конверт. Состав комнаты и исключения будут зафиксированы.')}</p>
+        <form data-form="draw" onSubmit={(event) => { event.preventDefault(); void game.draw(); }}>
+          <Button tone="primary" type="submit" disabled={busy}>{t('Запустить жеребьёвку')}</Button>
+        </form>
+      </>;
+      break;
+    case 'exclusions':
+      if (!room) return null;
+      title = t('Исключения');
+      contents = <ExclusionsForm room={room} busy={busy} onChange={game.exclusion} />;
+      break;
+    case 'character':
+      title = t('Настроить персонажа');
+      contents = <CharacterForm profile={modal.profile} busy={busy} onSave={game.saveProfile} />;
+      break;
+    case 'wishlist':
+      title = t(modal.personal ? 'Личный вишлист' : 'Вишлист для этой игры');
+      contents = <WishlistForm wishlist={modal.wishlist} personal={modal.personal} busy={busy} onSave={game.saveWishlist} />;
+      break;
+    case 'delete':
+      title = t('Удалить аккаунт?');
+      contents = <>
+        <p>{t('Имя, персонаж, вишлисты и переписки будут удалены. Если жеребьёвка уже прошла, вашему Санте и получателю будет видно, что профиль удалён.')}</p>
+        <form data-form="delete" onSubmit={(event) => { event.preventDefault(); void game.deleteProfile(); }}>
+          <Button tone="danger" type="submit" disabled={busy}>{t('Удалить аккаунт')}</Button>
+        </form>
+      </>;
+  }
+
+  return <Dialog key={modal.kind} title={title} error={modalError} busy={busy} onClose={game.closeModal}>{contents}</Dialog>;
+}

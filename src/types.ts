@@ -1,0 +1,94 @@
+import type { Look } from '../shared/character-choices.ts';
+import type { Language } from '../shared/i18n.ts';
+
+export type View = 'rooms' | 'room' | 'gift' | 'chat' | 'profile' | 'settings';
+export type Side = 'giving' | 'receiving';
+export type GiftStatus = 'bought' | 'received';
+export type Currency = 'KZT' | 'RUB' | 'USD' | 'EUR';
+
+export interface Wish {
+  title: string;
+  note?: string;
+  url?: string;
+  photo?: string;
+}
+export interface Wishlist {
+  items?: Wish[];
+  avoid?: string;
+}
+
+export interface Player {
+  id: string;
+  name: string;
+  avatar: Look;
+  deleted: boolean;
+}
+export interface Profile extends Player {
+  locale: Language | null;
+}
+export type ProfileChanges = Pick<Player, 'name' | 'avatar'>;
+
+export interface Config {
+  demo: boolean;
+  telegram: boolean;
+  demoPlayers: Pick<Player, 'name' | 'avatar'>[];
+}
+
+export interface GameDetails {
+  title: string;
+  budget: number;
+  currency: Currency;
+  drawAt: string;
+  giftAt: string;
+  drawDay?: string | null;
+  giftDay?: string | null;
+}
+
+export interface GameListItem extends GameDetails {
+  id: string;
+  drawn: boolean | 0 | 1;
+  count: number;
+}
+
+export interface Exclusion {
+  first: string;
+  second: string;
+}
+
+export interface Room extends GameDetails {
+  id: string;
+  drawn: boolean;
+  code: string;
+  invite: string;
+  host: boolean;
+  hostId: string;
+  participants: (Player & { ready: boolean })[];
+  exclusions: Exclusion[];
+  progress: { bought: number; received: number; total: number } | null;
+}
+
+export interface Gift {
+  recipient: Player;
+  wishlist: Wishlist;
+  bought: boolean;
+  received: boolean;
+  hasSanta: boolean;
+}
+
+export interface Message {
+  id: number;
+  mine: boolean;
+  text: string;
+  sentAt: string;
+}
+export interface Chat {
+  canSend: boolean;
+  messages: Message[];
+}
+
+export type GameModal =
+  | { kind: 'create' | 'draw' | 'exclusions' | 'delete' }
+  | { kind: 'join'; code?: string }
+  | { kind: 'invite'; code: string; url: string }
+  | { kind: 'character'; profile: Profile }
+  | { kind: 'wishlist'; wishlist: Wishlist; personal: boolean };

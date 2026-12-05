@@ -9,7 +9,16 @@ test('static assets support compression and conditional requests while API respo
   await once(server, 'listening');
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const base = 'http://127.0.0.1:' + server.address().port;
-  const css = base + '/style.css';
+  const page = await fetch(base + '/');
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  const scriptPath = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
+  const stylePath = html.match(/href="(\/assets\/[^"]+\.css)"/)?.[1];
+  assert(scriptPath && stylePath);
+  const script = await fetch(base + scriptPath);
+  assert.equal(script.status, 200);
+  await script.text();
+  const css = base + stylePath;
   const plain = await fetch(css, { headers: { 'Accept-Encoding': 'gzip;q=0, *;q=1' } });
   const compressed = await fetch(css, { headers: { 'Accept-Encoding': 'gzip' } });
   assert.equal(plain.status, 200);
