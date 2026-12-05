@@ -45,6 +45,39 @@ interface GiftProps {
   onStatus: (status: GiftStatus) => void;
 }
 
+function GiftStatuses({ gift, gameClosed, busy, onStatus }: Pick<GiftProps, 'busy' | 'onStatus'> & {
+  gift: Gift;
+  gameClosed: boolean;
+}) {
+  const { t } = useText();
+  let purchase;
+  if (gift.bought) {
+    purchase = <div className="complete">✓ {t('Подарок куплен')}</div>;
+  } else if (gameClosed) {
+    purchase = <p>{t('Покупка не отмечена')}</p>;
+  } else if (!gift.recipient.deleted) {
+    purchase = <Button data-action="status" data-value="bought" disabled={busy}
+      onClick={() => onStatus('bought')}>{t('Отметить покупку')}</Button>;
+  }
+
+  let receipt;
+  if (gift.received) {
+    receipt = <div className="complete">✓ {t('Подарок получен')}</div>;
+  } else if (gameClosed) {
+    receipt = <p>{t('Получение не отмечено')}</p>;
+  } else if (gift.hasSanta) {
+    receipt = <Button data-action="status" data-value="received" disabled={busy}
+      onClick={() => onStatus('received')}>{t('Я получил подарок')}</Button>;
+  } else {
+    receipt = <p>{t('Ваш Санта удалил профиль.')}</p>;
+  }
+
+  return <section className="panel details gift-details">
+    <h2>{t('Статусы подарков')}</h2>
+    <div className="detail-actions">{purchase}{receipt}</div>
+  </section>;
+}
+
 export function GiftPage({ room, gift, reveal, busy, onRoom, onOpen, onMessage, onStatus }: GiftProps) {
   const { t, date, money } = useText();
   const recipientName = useRef<HTMLSpanElement>(null);
@@ -71,7 +104,11 @@ export function GiftPage({ room, gift, reveal, busy, onRoom, onOpen, onMessage, 
       </>}
     </section></div></>;
   }
-  const { recipient, wishlist, bought, received, hasSanta } = gift;
+  const { recipient, wishlist } = gift;
+  let recipientNote;
+  if (room.outcome) recipientNote = 'Игра завершена';
+  else if (recipient.deleted) recipientNote = 'Получатель удалил профиль.';
+
   const card = <span className="panel envelope-card">
     <Avatar {...recipient.avatar} />
     <span className="envelope-card-label">{t('Вы дарите подарок')}</span>
@@ -84,24 +121,12 @@ export function GiftPage({ room, gift, reveal, busy, onRoom, onOpen, onMessage, 
       <section className="panel envelope envelope-result">
         <EnvelopeArt card={card} reveal={reveal} />
         <p>{money(room)} · {date(room.giftAt, room.giftDay)}</p>
-        {room.outcome ? <p>{t('Игра завершена')}</p> : recipient.deleted ? <p>{t('Получатель удалил профиль.')}</p>
+        {recipientNote ? <p>{t(recipientNote)}</p>
           : <Button tone="primary" data-action="side" data-value="giving" onClick={onMessage}>{t('Написать получателю')}</Button>}
       </section>
       <div className="gift-support">
         <section className="panel details gift-details"><h2>{t('Вишлист получателя')}</h2><Wishes wishlist={wishlist} /></section>
-        <section className="panel details gift-details"><h2>{t('Статусы подарков')}</h2>
-          <div className="detail-actions">
-            {bought ? <div className="complete">✓ {t('Подарок куплен')}</div>
-              : room.outcome ? <p>{t('Покупка не отмечена')}</p>
-              : !recipient.deleted && <Button data-action="status" data-value="bought" disabled={busy}
-                onClick={() => onStatus('bought')}>{t('Отметить покупку')}</Button>}
-            {received ? <div className="complete">✓ {t('Подарок получен')}</div>
-              : room.outcome ? <p>{t('Получение не отмечено')}</p>
-              : hasSanta ? <Button data-action="status" data-value="received" disabled={busy}
-                onClick={() => onStatus('received')}>{t('Я получил подарок')}</Button>
-                : <p>{t('Ваш Санта удалил профиль.')}</p>}
-          </div>
-        </section>
+        <GiftStatuses gift={gift} gameClosed={Boolean(room.outcome)} busy={busy} onStatus={onStatus} />
       </div>
     </div>
   </>;
@@ -133,15 +158,11 @@ export function ChatPage({ room, chat, side, busy, onRoom, onSide, onSend }: {
   }
 
   const heading = <RoomHeading title={t('Сообщения')} roomTitle={room.title} />;
-  if (!room.drawn && room.outcome) {
-    return <>{heading}<Empty title={t('Игра отменена')}>
-      <Button onClick={onRoom}>{t('Вернуться в комнату')}</Button>
-    </Empty></>;
-  }
   if (!room.drawn || !chat) {
+    const cancelledBeforeDraw = !room.drawn && Boolean(room.outcome);
     return <>{heading}
-      <Empty title={t('Сообщения откроются после жеребьёвки')}
-        description={t('Здесь можно уточнить детали подарка у получателя или ответить своему Санте.')}>
+      <Empty title={t(cancelledBeforeDraw ? 'Игра отменена' : 'Сообщения откроются после жеребьёвки')}
+        description={cancelledBeforeDraw ? undefined : t('Здесь можно уточнить детали подарка у получателя или ответить своему Санте.')}>
         <Button onClick={onRoom}>{t('Вернуться в комнату')}</Button>
       </Empty>
     </>;

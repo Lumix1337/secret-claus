@@ -3,39 +3,40 @@ import { randomInt } from 'node:crypto';
 function shuffle(values, choose) {
   const result = [...values];
   for (let index = result.length - 1; index > 0; index--) {
-    const swap = choose(index + 1);
-    [result[index], result[swap]] = [result[swap], result[index]];
+    const swapIndex = choose(index + 1);
+    [result[index], result[swapIndex]] = [result[swapIndex], result[index]];
   }
   return result;
 }
 
-export function drawNames(ids, exclusions, choose = randomInt) {
-  const barred = new Map(ids.map((id) => [id, new Set([id])]));
+export function drawNames(playerIds, exclusions, choose = randomInt) {
+  const excludedRecipients = new Map(playerIds.map((id) => [id, new Set([id])]));
   for (const [first, second] of exclusions) {
-    barred.get(first).add(second);
-    barred.get(second).add(first);
+    excludedRecipients.get(first).add(second);
+    excludedRecipients.get(second).add(first);
   }
-  const options = new Map(ids.map((id) => [
-    id,
-    shuffle(ids.filter((candidate) => !barred.get(id).has(candidate)), choose),
-  ]));
-  const assignments = new Map();
+  const recipientsByGiver = new Map(playerIds.map((giver) => {
+    const excluded = excludedRecipients.get(giver);
+    const eligible = playerIds.filter((recipient) => !excluded.has(recipient));
+    return [giver, shuffle(eligible, choose)];
+  }));
+  const giverByRecipient = new Map();
 
-  function findRecipient(giver, visited) {
-    for (const recipient of options.get(giver)) {
-      if (visited.has(recipient)) continue;
-      visited.add(recipient);
-      const otherGiver = assignments.get(recipient);
-      if (otherGiver === undefined || findRecipient(otherGiver, visited)) {
-        assignments.set(recipient, giver);
-        return true;
-      }
+  function assignRecipient(giver, visitedRecipients) {
+    for (const recipient of recipientsByGiver.get(giver)) {
+      if (visitedRecipients.has(recipient)) continue;
+      visitedRecipients.add(recipient);
+      const previousGiver = giverByRecipient.get(recipient);
+      // A taken recipient can be reassigned if their current giver has another match.
+      if (previousGiver !== undefined && !assignRecipient(previousGiver, visitedRecipients)) continue;
+      giverByRecipient.set(recipient, giver);
+      return true;
     }
     return false;
   }
 
-  for (const giver of shuffle(ids, choose)) {
-    if (!findRecipient(giver, new Set())) return null;
+  for (const giver of shuffle(playerIds, choose)) {
+    if (!assignRecipient(giver, new Set())) return null;
   }
-  return [...assignments].map(([recipient, giver]) => [giver, recipient]);
+  return [...giverByRecipient].map(([recipient, giver]) => [giver, recipient]);
 }
