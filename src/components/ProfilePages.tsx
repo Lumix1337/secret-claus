@@ -1,3 +1,4 @@
+import { useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import type { Language } from '../../shared/i18n.ts';
 import { useText } from '../locale';
 import type { Config, Profile } from '../types';
@@ -5,14 +6,107 @@ import type { Theme } from '../useAppearance';
 import { Icon } from './Icon';
 import { Avatar, Button } from './ui';
 
-const languages = [['ru', 'RU', 'Русский'], ['kk', 'KZ', 'Қазақша'], ['en', 'EN', 'English']] as const;
+const languages = [
+  ['ru', 'Русский', 'Привет'],
+  ['kk', 'Қазақша', 'Сәлем'],
+  ['en', 'English', 'Hello'],
+] as const;
 const themes = [['pine', 'Тёмная'], ['red-white', 'Красно-белая']] as const;
 
 export function LanguagePicker({ busy, onChange }: { busy: boolean; onChange: (language: Language) => void }) {
   const { language, t } = useText();
-  return <div className="language-picker" role="group" aria-label={t('Язык интерфейса')}>
-    {languages.map(([code, label, name]) => <Button tone="outline" key={code} data-action="language" data-value={code}
-      aria-pressed={code === language} aria-label={name} lang={code} disabled={busy} onClick={() => onChange(code)}>{label}</Button>)}
+  const track = useRef<HTMLDivElement>(null);
+  const dragStart = useRef<{ x: number; pointerId: number } | null>(null);
+  const didDrag = useRef(false);
+  const [dragOffset, setDragOffset] = useState<number | null>(null);
+  const activeIndex = Math.max(0, languages.findIndex(([code]) => code === language));
+  const thumbPosition = dragOffset ?? activeIndex;
+  const highlightedIndex = Math.round(thumbPosition);
+
+  function offsetFromClientX(clientX: number) {
+    const rect = track.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return activeIndex;
+    const raw = ((clientX - rect.left) / rect.width) * languages.length - 0.5;
+    return Math.min(languages.length - 1, Math.max(0, raw));
+  }
+
+  function onPointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (busy || event.button !== 0) return;
+    dragStart.current = { x: event.clientX, pointerId: event.pointerId };
+    didDrag.current = false;
+  }
+
+  function onPointerMove(event: PointerEvent<HTMLDivElement>) {
+    if (!dragStart.current || dragStart.current.pointerId !== event.pointerId) return;
+    if (!didDrag.current && Math.abs(event.clientX - dragStart.current.x) < 10) return;
+    if (!didDrag.current) {
+      didDrag.current = true;
+      track.current?.setPointerCapture?.(event.pointerId);
+    }
+    setDragOffset(offsetFromClientX(event.clientX));
+  }
+
+  function finishDrag(event: PointerEvent<HTMLDivElement>, commit: boolean) {
+    if (!dragStart.current || dragStart.current.pointerId !== event.pointerId) return;
+    const wasDragging = didDrag.current;
+    dragStart.current = null;
+    if (wasDragging) {
+      const targetIndex = Math.round(offsetFromClientX(event.clientX));
+      setDragOffset(null);
+      if (commit) {
+        const nextCode = languages[targetIndex][0];
+        if (nextCode !== language) onChange(nextCode);
+      }
+      window.setTimeout(() => { didDrag.current = false; }, 0);
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let next = index;
+    if (event.key === 'ArrowRight') next = (index + 1) % languages.length;
+    else if (event.key === 'ArrowLeft') next = (index - 1 + languages.length) % languages.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = languages.length - 1;
+    else return;
+    event.preventDefault();
+    const [nextCode] = languages[next];
+    track.current?.querySelector<HTMLButtonElement>(`[data-value="${nextCode}"]`)?.focus();
+    if (nextCode !== language) onChange(nextCode);
+  }
+
+  return <div
+    ref={track}
+    className={'language-picker' + (dragOffset !== null ? ' is-dragging' : '')}
+    role="radiogroup"
+    aria-label={t('Язык интерфейса')}
+    style={{ '--lang-index': thumbPosition } as CSSProperties}
+    onPointerDown={onPointerDown}
+    onPointerMove={onPointerMove}
+    onPointerUp={(event) => finishDrag(event, true)}
+    onPointerCancel={(event) => finishDrag(event, false)}
+  >
+    <span className="language-thumb" aria-hidden="true" />
+    {languages.map(([code, name, greeting], index) => {
+      const selected = code === language;
+      const highlighted = index === highlightedIndex;
+      return <button
+        type="button"
+        key={code}
+        role="radio"
+        className={'language-option' + (highlighted ? ' is-active' : '')}
+        data-action="language"
+        data-value={code}
+        aria-checked={selected}
+        lang={code}
+        tabIndex={selected ? 0 : -1}
+        disabled={busy}
+        onKeyDown={(event) => onKeyDown(event, index)}
+        onClick={() => { if (!didDrag.current && !selected) onChange(code); }}
+      >
+        <span className="language-name">{name}</span>
+        <span className="language-greeting">{greeting}</span>
+      </button>;
+    })}
   </div>;
 }
 
@@ -68,7 +162,10 @@ export function SettingsPage({ config, busy, theme, snow, notifications, onBack,
     <div className="settings-list">
       <section className="panel settings-panel">
         <h2>{t('Язык интерфейса')}</h2>
-        <div className="setting-row"><LanguagePicker busy={busy} onChange={onLanguage} /></div>
+        <div className="language-setting">
+          <LanguagePicker busy={busy} onChange={onLanguage} />
+          <p className="field-note">{t('Язык интерфейса, ответов бота и уведомлений в Telegram.')}</p>
+        </div>
       </section>
       <section className="panel settings-panel">
         <h2>{t('Оформление')}</h2>

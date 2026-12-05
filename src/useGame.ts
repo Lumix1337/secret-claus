@@ -488,6 +488,7 @@ export function useGame() {
       if (currentState.current.me) await api('/profile/language', 'PUT', { locale });
       localStorage.setItem(languageKey, locale);
       setToast('');
+      triggerHaptic(currentState.current.telegram, 'light');
       update({ language: locale });
     }),
     invite() {

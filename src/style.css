@@ -427,9 +427,35 @@ input::placeholder { color: #a8ad99; }
 textarea { resize: vertical; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .form-error { color: var(--coral); margin-top: 12px; }
-.language-picker { display: grid; grid-template-columns: repeat(3, minmax(52px, 1fr)); gap: 6px; align-items: center; }
-.language-picker button[aria-pressed="true"] { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
-.signin-card > .language-picker { width: fit-content; margin-top: 12px; }
+.language-setting { display: grid; gap: 10px; padding-top: 14px; }
+.language-picker {
+  position: relative; isolation: isolate; width: 100%;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 4px; border-radius: 14px; border: 1px solid var(--line);
+  background: var(--bg); touch-action: pan-y; user-select: none;
+}
+.language-thumb {
+  position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 4px;
+  width: calc((100% - 8px) / 3); border-radius: 10px;
+  background: var(--accent);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 28%, transparent);
+  transform: translateX(calc(var(--lang-index, 0) * 100%));
+  transition: transform 280ms cubic-bezier(.22, 1.15, .36, 1);
+  pointer-events: none;
+}
+.language-picker.is-dragging .language-thumb { transition: none; }
+.language-option {
+  position: relative; z-index: 1; min-width: 0; min-height: 52px;
+  display: grid; justify-items: center; align-content: center; gap: 2px;
+  padding: 7px 6px; border: 0; border-radius: 10px; background: transparent;
+  color: var(--muted); transition: color .18s ease;
+}
+.language-option:hover:not(:disabled):not(.is-active) { color: var(--text); }
+.language-option.is-active { color: var(--on-accent); }
+.language-name { font-size: .92rem; font-weight: 700; line-height: 1.15; white-space: nowrap; }
+.language-greeting { font-size: .73rem; font-weight: 500; opacity: .78; line-height: 1.1; white-space: nowrap; }
+.language-option.is-active .language-greeting { opacity: .88; }
+.signin-card > .language-picker { margin-top: 16px; }
 .create-form { --create-amber: #e2bf85; gap: 15px; }
 .create-progress { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
 .create-progress span { height: 4px; border-radius: 6px; background: #395657; }
@@ -569,6 +595,8 @@ textarea { resize: vertical; }
 [data-theme="red-white"] .switch span { background: var(--panel-light); border-color: var(--control-line); }
 [data-theme="red-white"] .switch input:checked + span { background: var(--accent); border-color: var(--accent); }
 [data-theme="red-white"] :is(input, textarea, select, .date-picker-box) { background: var(--panel); border-color: var(--control-line); }
+[data-theme="red-white"] .language-picker { background: var(--panel-light); border-color: var(--line); }
+[data-theme="red-white"] .language-thumb { box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 26%, transparent); }
 [data-theme="red-white"] input::placeholder { color: var(--muted); }
 [data-theme="red-white"] .bubble.mine { background: var(--panel-selected); }
 [data-theme="red-white"] .bubble small { color: var(--muted); }
@@ -643,6 +671,8 @@ textarea { resize: vertical; }
   .reveal-pair { padding: 10px; }
   .reveal-pair-row { gap: 6px; }
   .reveal-bridge { padding: 5px 7px; }
+  .language-name { font-size: .85rem; }
+  .language-greeting { font-size: .7rem; }
 }
 @media (max-width: 360px) {
   .character-options:not([data-options="color"]) .character-option-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }

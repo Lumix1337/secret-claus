@@ -30,6 +30,7 @@ const messages: Record<string, [string, string]> = {
   "Профиль": ["Профиль", "Profile"],
   "Загружаем Тайного Санту…": ["Құпия Аяз ата жүктелуде…", "Loading Secret Santa…"],
   "Язык интерфейса": ["Интерфейс тілі", "App language"],
+  "Язык интерфейса, ответов бота и уведомлений в Telegram.": ["Интерфейс, бот жауаптары және Telegram хабарландыруларының тілі.", "Used for the app, bot replies, and Telegram notifications."],
   "Зимняя почта": ["Қысқы пошта", "Winter Post"],
   "Выберите профиль, чтобы войти в демонстрационную комнату.": ["Демо бөлмеге кіру үшін профильді таңдаңыз.", "Choose a profile to enter the demo room."],
   "Откройте игру через бота в Telegram, чтобы войти.": ["Кіру үшін ойынды Telegram ботынан ашыңыз.", "Open the game from the Telegram bot to sign in."],
