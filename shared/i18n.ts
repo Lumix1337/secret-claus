@@ -33,6 +33,8 @@ const messages: Record<string, [string, string]> = {
   "Зимняя почта": ["Қысқы пошта", "Winter Post"],
   "Выберите профиль, чтобы войти в демонстрационную комнату.": ["Демо бөлмеге кіру үшін профильді таңдаңыз.", "Choose a profile to enter the demo room."],
   "Откройте игру через бота в Telegram, чтобы войти.": ["Кіру үшін ойынды Telegram ботынан ашыңыз.", "Open the game from the Telegram bot to sign in."],
+  "Открыть бота в Telegram": ["Telegram-дағы ботты ашу", "Open Telegram bot"],
+  "Выберите дату": ["Күнді таңдаңыз", "Choose a date"],
   "Основная навигация": ["Негізгі навигация", "Main navigation"],
   "Локальное демо": ["Жергілікті демо", "Local demo"],
   "Мои игры": ["Менің ойындарым", "My games"],
@@ -285,15 +287,21 @@ const kazakhMonths = [
   'шілде', 'тамыз', 'қыркүйек', 'қазан', 'қараша', 'желтоқсан',
 ];
 
-export function formatGameDate(locale: Language, iso: string, day?: string | null) {
+export function formatGameDate(locale: Language, iso: string, day?: string | null, withYear = false) {
   const language = normalizeLanguage(locale);
   const date = new Date(day ? day + 'T00:00:00Z' : iso);
   if (language === 'kk') {
     const month = day ? date.getUTCMonth() : date.getMonth();
     const number = day ? date.getUTCDate() : date.getDate();
-    return number + ' ' + kazakhMonths[month];
+    const year = day ? date.getUTCFullYear() : date.getFullYear();
+    return number + ' ' + kazakhMonths[month] + (withYear ? ' ' + year : '');
   }
-  return new Intl.DateTimeFormat(language, { day: 'numeric', month: 'long', timeZone: day ? 'UTC' : undefined }).format(date);
+  return new Intl.DateTimeFormat(language, {
+    day: 'numeric',
+    month: 'long',
+    ...(withYear ? { year: 'numeric' } : {}),
+    timeZone: day ? 'UTC' : undefined,
+  }).format(date);
 }
 
 export function translate(locale: unknown, text: string, values?: MessageValues) {

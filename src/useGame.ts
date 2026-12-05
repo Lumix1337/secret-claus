@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { normalizeLanguage, translate, type Language } from '../shared/i18n.ts';
 import { ApiError, request } from './api';
+import { reconcileOpenedGift, toGameListItem, upsertRoomSummary } from './game-state';
 import { loadTelegram, type TelegramWebApp } from './telegram-webapp';
 import type { Chat, Config, Exclusion, GameDetails, GameListItem, GameModal, GameOutcome, Gift, GiftStatus, Profile, ProfileChanges, Room, Side, View, Wishlist } from './types';
 
@@ -63,6 +64,7 @@ export function useGame() {
   const navigation = useRef<AbortController | null>(null);
   const pollInProgress = useRef(false);
   const openedEnvelopes = useRef(new Set<string>());
+  const pendingCreatedRoom = useRef<{ requestId: string; id: string } | null>(null);
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number>(0);
 
@@ -98,6 +100,7 @@ export function useGame() {
   }
 
   function closeModal() {
+    pendingCreatedRoom.current = null;
     update({ modal: null, modalError: '' });
   }
 
@@ -121,6 +124,7 @@ export function useGame() {
     cancelNavigation();
     forgetSession();
     openedEnvelopes.current.clear();
+    pendingCreatedRoom.current = null;
     update({ token: null, me: null, rooms: [], room: null, gift: null, chat: null, view: 'rooms',
       reveal: false, modal: null, modalError: '', viewLoading: false, failure: text('Войдите в игру ещё раз.') });
   }
@@ -163,7 +167,11 @@ export function useGame() {
     try {
       const room = await readRoom(id);
       sessionStorage.setItem(roomKey, id);
-      update({ room, view: 'room', gift: null, reveal: false, side: 'giving', chat: null });
+      update({
+        room,
+        rooms: upsertRoomSummary(currentState.current.rooms, toGameListItem(room)),
+        view: 'room', gift: null, reveal: false, side: 'giving', chat: null,
+      });
     } catch (error) {
       if (isMissingRoom(error)) forgetRoom(id);
       throw error;
@@ -265,7 +273,10 @@ export function useGame() {
       return { chat, room: chat.outcome ? { ...room, outcome: chat.outcome } : room };
     }
     const updatedRoom = await readRoom(room.id, signal);
-    const patch: Partial<GameState> = { room: updatedRoom };
+    const patch: Partial<GameState> = {
+      room: updatedRoom,
+      rooms: upsertRoomSummary(currentState.current.rooms, toGameListItem(updatedRoom)),
+    };
     if (view === 'chat') patch.chat = updatedRoom.drawn ? await readChat(room.id, side, 0, signal) : null;
     if (view === 'gift') {
       const showOpenedEnvelope = updatedRoom.drawn && updatedRoom.outcome !== 'cancelled' && openedEnvelopes.current.has(room.id);
@@ -337,11 +348,15 @@ export function useGame() {
 
     const updatedRoom = outcomeChanged ? { ...active.room, outcome } : active.room;
     const messages = chatUpdate.counterpartDeleted ? [] : [...(chat?.messages ?? []), ...chatUpdate.messages].slice(-chatWindow);
-    update({ room: updatedRoom, chat: { ...chatUpdate, messages } });
+    update({
+      room: updatedRoom,
+      ...(outcomeChanged ? { rooms: upsertRoomSummary(active.rooms, toGameListItem(updatedRoom)) } : {}),
+      chat: { ...chatUpdate, messages },
+    });
   }
 
   const poll = useEffectEvent(async () => {
-    const { view, room, side, modal, token } = currentState.current;
+    const { view, room, side, modal, token, gift } = currentState.current;
     if (!room || modal || document.hidden || actionInProgress.current || navigation.current || pollInProgress.current) return;
     pollInProgress.current = true;
     try {
@@ -354,10 +369,26 @@ export function useGame() {
       if (JSON.stringify(updatedRoom) === JSON.stringify(room)) return;
       const drawJustFinished = updatedRoom.drawn && !room.drawn;
       const chat = view === 'chat' && drawJustFinished ? await readChat(room.id, side) : currentState.current.chat;
+      let nextGift = gift;
+      if (view === 'gift' && gift) {
+        if (!updatedRoom.drawn || updatedRoom.outcome === 'cancelled') {
+          nextGift = null;
+        } else {
+          nextGift = await api<Gift>(roomPath(room.id) + '/gift')
+            .catch(() => reconcileOpenedGift(updatedRoom, gift));
+        }
+      } else if (gift) {
+        nextGift = reconcileOpenedGift(updatedRoom, gift);
+      }
       const active = currentState.current;
-      if (active.room !== room || active.view !== view || active.side !== side) return;
+      if (active.room !== room || active.view !== view || active.side !== side || active.gift !== gift) return;
       if (active.modal || actionInProgress.current || navigation.current || document.hidden) return;
-      update({ room: updatedRoom, chat });
+      update({
+        room: updatedRoom,
+        rooms: upsertRoomSummary(active.rooms, toGameListItem(updatedRoom)),
+        chat,
+        ...(nextGift !== gift ? { gift: nextGift, reveal: false } : {}),
+      });
     } catch (error) {
       const active = currentState.current;
       if (token && token === active.token && !actionInProgress.current) {
@@ -405,8 +436,35 @@ export function useGame() {
       closeModal();
     }),
     create: (details: GameDetails) => runAction(async () => {
-      const { id } = await api<{ id: string }>('/rooms', 'POST', details);
-      await selectRoom(id);
+      let id = details.requestId && pendingCreatedRoom.current?.requestId === details.requestId
+        ? pendingCreatedRoom.current.id
+        : null;
+      if (!id) {
+        ({ id } = await api<{ id: string }>('/rooms', 'POST', details));
+        if (details.requestId) pendingCreatedRoom.current = { requestId: details.requestId, id };
+        update({
+          rooms: upsertRoomSummary(currentState.current.rooms, {
+            id,
+            title: details.title,
+            budget: details.budget,
+            currency: details.currency,
+            drawAt: details.drawAt,
+            giftAt: details.giftAt,
+            drawDay: details.drawDay,
+            giftDay: details.giftDay,
+            drawn: false,
+            outcome: null,
+            count: 1,
+          }),
+        });
+      }
+      try {
+        await selectRoom(id);
+      } catch (error) {
+        if (isMissingRoom(error)) pendingCreatedRoom.current = null;
+        throw error;
+      }
+      pendingCreatedRoom.current = null;
       closeModal();
       announce('Игра создана');
     }),
@@ -483,6 +541,7 @@ export function useGame() {
       await api('/profile', 'DELETE');
       forgetSession();
       openedEnvelopes.current.clear();
+      pendingCreatedRoom.current = null;
       update({ token: null, me: null, rooms: [], room: null, gift: null, chat: null, view: 'rooms', reveal: false });
       closeModal();
       announce('Аккаунт удалён');

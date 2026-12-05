@@ -321,7 +321,12 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
   async function api(request, path) {
     const { method } = request;
     if (method === 'GET' && path === '/api/config') {
-      return { demo, telegram: Boolean(token), demoPlayers: demo ? demoPlayers : [] };
+      return {
+        demo,
+        telegram: Boolean(token),
+        ...(token && botUsername ? { botUsername } : {}),
+        demoPlayers: demo ? demoPlayers : [],
+      };
     }
     if (method === 'POST' && path === '/api/session') return createSession(request);
 
@@ -345,24 +350,31 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       return profileApi(request, path, me, { write, writeJson });
     }
     if (path === '/api/rooms' && method === 'GET') return all(`SELECT rooms.id, title, budget, currency, drawAt, giftAt,
-      drawn, outcome, host = ? AS host, (SELECT COUNT(*) FROM members WHERE room = rooms.id) AS count
+      drawDay, giftDay, drawn, outcome, host = ? AS host, (SELECT COUNT(*) FROM members WHERE room = rooms.id) AS count
       FROM rooms JOIN members ON members.room = rooms.id WHERE members.player = ? ORDER BY rooms.rowid DESC`, me.id, me.id);
 
     if (path === '/api/rooms' && method === 'POST') return writeJson((body) => {
       const title = field(body.title, 70);
-      const { budget, currency, drawDay, giftDay } = body;
+      const { budget, currency, drawDay, giftDay, requestId } = body;
+      demand(requestId === undefined || requestId === null || (typeof requestId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(requestId)),
+        400, 'Не удалось прочитать данные.');
       demand(title && Number.isInteger(budget) && budget >= 1 && budget <= 10000000 && ['KZT', 'RUB', 'USD', 'EUR'].includes(currency),
         400, 'Укажите название, бюджет и валюту.');
-    const dates = [body.drawAt, body.giftAt];
-    demand(dates.every((value) => typeof value === 'string' || Number.isFinite(value)),
-      400, 'Выберите будущую дату вручения, начиная с даты жеребьёвки.');
-    const [drawAt, giftAt] = dates.map((value) => new Date(value));
+      const dates = [body.drawAt, body.giftAt];
+      demand(dates.every((value) => typeof value === 'string' || Number.isFinite(value)),
+        400, 'Выберите будущую дату вручения, начиная с даты жеребьёвки.');
+      const [drawAt, giftAt] = dates.map((value) => new Date(value));
       demand(Number.isFinite(+drawAt) && Number.isFinite(+giftAt) && +giftAt > Date.now() && +giftAt >= +drawAt && +giftAt < Date.now() + 730 * DAY,
         400, 'Выберите будущую дату вручения, начиная с даты жеребьёвки.');
       demand((drawDay === undefined && giftDay === undefined) || (calendarDay(drawDay) && calendarDay(giftDay) && giftDay >= drawDay),
         400, 'Выберите будущую дату вручения, начиная с даты жеребьёвки.');
+      if (typeof requestId === 'string') {
+        const existing = get('SELECT id FROM rooms WHERE host = ? AND requestId = ?', me.id, requestId);
+        if (existing) return { id: existing.id };
+      }
       const id = store.createRoom(me.id, {
         title, budget, currency, drawAt: drawAt.toISOString(), giftAt: giftAt.toISOString(), drawDay, giftDay,
+        requestId: typeof requestId === 'string' ? requestId : null,
       });
       return { id };
     });

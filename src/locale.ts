@@ -9,8 +9,9 @@ export function useText() {
   const t: Translate = (text, values) => translate(language, text, values);
   const count = (value: number) => new Intl.NumberFormat(language).format(value);
   const date = (iso: string, day?: string | null) => formatGameDate(language, iso, day);
+  const fullDate = (day: string) => formatGameDate(language, '', day, true);
   const money = ({ budget, currency }: Pick<GameDetails, 'budget' | 'currency'>) => new Intl.NumberFormat(language, {
     style: 'currency', currency, currencyDisplay: 'narrowSymbol', maximumFractionDigits: 0,
   }).format(budget);
-  return { language, t, count, date, money };
+  return { language, t, count, date, fullDate, money };
 }
