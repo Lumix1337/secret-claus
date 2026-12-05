@@ -76,7 +76,7 @@ export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWis
     <section className="hero">
       <WinterCanvas />
       <div className="hero-copy">
-        <span className="stage"><i />{t(gameStage(room))}</span>
+        <span className="stage">{t(gameStage(room))}</span>
         <h1>{room.title}</h1>
         <div className="hero-actions">
           {room.drawn && room.outcome !== 'cancelled' && <Button tone="primary" data-action="view" data-value="gift" onClick={() => onView('gift')}>
