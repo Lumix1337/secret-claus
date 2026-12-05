@@ -549,3 +549,58 @@ test('organizer can edit open rooms, scheduled auto-draw runs at drawAt, and joi
   const limited = await request('/join', host.token, 'POST', { code: 'NOPE04' }, 429);
   assert.ok(Number(limited.headers.get('Retry-After')) >= 1);
 });
+
+test('players can toggle Telegram notification categories in profile settings', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'santa-notify-test-'));
+  const databasePath = join(directory, 'game.sqlite');
+  const server = makeServer({ databasePath, demo: true, token: 'notification-test', botUsername: 'test_bot' });
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port + '/api';
+
+  async function request(path, token, method = 'GET', body, status = 200) {
+    const response = await fetch(base + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const result = await response.json();
+    assert.equal(response.status, status, JSON.stringify(result));
+    return result;
+  }
+
+  const [host, second, third] = await Promise.all([0, 1, 2].map((demo) => request('/session', null, 'POST', { demo })));
+  assert.deepEqual((await request('/profile?summary=1', host.token)).notifications, { draw: true, chat: true, gift: true });
+
+  await request('/profile/notifications', second.token, 'PUT', { draw: 'yes', chat: false, gift: true }, 400);
+  await request('/profile/notifications', second.token, 'PUT', { draw: true, chat: false, gift: false });
+  assert.deepEqual((await request('/profile?summary=1', second.token)).notifications, { draw: true, chat: false, gift: false });
+
+  const drawAt = new Date(Date.now() + 86400000).toISOString();
+  const giftAt = new Date(Date.now() + 86400000 * 2).toISOString();
+  const { id } = await request('/rooms', host.token, 'POST', {
+    title: 'Проверка уведомлений', budget: 10000, currency: 'KZT', drawAt, giftAt,
+  });
+  const path = '/rooms/' + id;
+  const { code } = await request(path, host.token);
+  await Promise.all([second, third].map(({ token }) => request('/join', token, 'POST', { code })));
+  await request(path + '/draw', host.token, 'POST');
+
+  const gifts = await Promise.all([host, second, third].map(({ token }) => request(path + '/gift', token)));
+  const santaOfSecond = [host, second, third][gifts.findIndex((gift) => gift.recipient.id === second.player.id)];
+  await request(path + '/chat?side=giving', santaOfSecond.token, 'POST', { text: 'Тихое сообщение' });
+
+  const db = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    const secondNotices = db.prepare('SELECT id FROM notices WHERE player = ?').all(second.player.id).map(({ id }) => id);
+    assert.ok(secondNotices.some((noticeId) => noticeId.startsWith('draw:')));
+    assert.equal(secondNotices.some((noticeId) => noticeId.startsWith('gift:')), false);
+    assert.equal(secondNotices.some((noticeId) => noticeId.startsWith('chat:')), false);
+  } finally {
+    db.close();
+  }
+});

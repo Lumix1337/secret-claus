@@ -33,6 +33,27 @@ function displayPlayer(player) {
   return { id: player.id, name: player.name, avatar: JSON.parse(player.avatar), deleted: Boolean(player.deleted) };
 }
 
+function parseNotifyPrefs(raw) {
+  const defaults = { draw: true, chat: true, gift: true };
+  if (typeof raw !== 'string' || !raw) return defaults;
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      draw: typeof parsed?.draw === 'boolean' ? parsed.draw : true,
+      chat: typeof parsed?.chat === 'boolean' ? parsed.chat : true,
+      gift: typeof parsed?.gift === 'boolean' ? parsed.gift : true,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function noticeCategory(noticeId) {
+  if (noticeId.startsWith('chat:') || noticeId.startsWith('thanks:')) return 'chat';
+  if (noticeId.startsWith('gift:')) return 'gift';
+  return 'draw';
+}
+
 function validatePhoto(photo, message) {
   if (photo === undefined || photo === null || photo === '') return '';
   const valid = typeof photo === 'string' && photo.length <= MAX_PHOTO_CHARS && photo.startsWith(JPEG_PREFIX);
@@ -79,7 +100,12 @@ async function readJson(request, limit = 32768) {
 
 export function makeServer({ databasePath = ':memory:', demo = false, token, botUsername, webhookSecret, publicUrl, rateLimits = { join: 20, session: 30, chat: 40 } } = {}) {
   const store = openStore(databasePath, demo);
-  const { get, all, run, transaction, queue } = store;
+  const { get, all, run, transaction } = store;
+  function queue(id, room, playerId, message, due = Date.now()) {
+    const prefs = parseNotifyPrefs(get('SELECT notifyPrefs FROM players WHERE id = ?', playerId)?.notifyPrefs);
+    if (!prefs[noticeCategory(id)]) return;
+    store.queue(id, room, playerId, message, due);
+  }
   const inviteLink = (code) => token ? 'https://t.me/' + botUsername + '?start=i_' + code : '/?invite=' + code;
   const RATE_WINDOW = 60000;
   const rateBuckets = new Map();
@@ -247,13 +273,20 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       run('UPDATE players SET locale = ? WHERE id = ?', locale, me.id);
       return { ok: true };
     });
+    if (path === '/api/profile/notifications' && method === 'PUT') return writeJson((body) => {
+      const { draw, chat, gift } = body;
+      demand(typeof draw === 'boolean' && typeof chat === 'boolean' && typeof gift === 'boolean',
+        400, 'Выберите настройки уведомлений.');
+      run('UPDATE players SET notifyPrefs = ? WHERE id = ?', JSON.stringify({ draw, chat, gift }), me.id);
+      return { ok: true };
+    });
     if (path === '/api/profile/wishlist' && method === 'PUT') return writeJson((body) => {
       run('UPDATE players SET defaults = ? WHERE id = ?', JSON.stringify(cleanWishlist(body)), me.id);
       return { ok: true };
     }, WISHLIST_LIMIT);
     if (path === '/api/profile') {
       if (method === 'GET') {
-        const profile = { ...displayPlayer(me), locale: me.locale };
+        const profile = { ...displayPlayer(me), locale: me.locale, notifications: parseNotifyPrefs(me.notifyPrefs) };
         if (new URL(request.url, 'http://local').searchParams.get('summary') === '1') return profile;
         return { ...profile, wishlist: JSON.parse(get('SELECT defaults FROM players WHERE id = ?', me.id).defaults) };
       }
@@ -282,7 +315,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
           SELECT members.player FROM members JOIN players ON players.id = members.player
           WHERE members.room = rooms.id AND players.deleted = 0 AND players.id != ?
           ORDER BY members.rowid LIMIT 1), host) WHERE host = ?`, me.id, me.id);
-        run("UPDATE players SET name = 'Игрок удалён', avatar = ?, defaults = '{}', telegram = NULL, identity = NULL, locale = NULL, deleted = 1 WHERE id = ?",
+        run("UPDATE players SET name = 'Игрок удалён', avatar = ?, defaults = '{}', telegram = NULL, identity = NULL, locale = NULL, notifyPrefs = NULL, deleted = 1 WHERE id = ?",
           JSON.stringify({ hero: 'bear', color: 'lavender', accessory: 'none' }), me.id);
         return { ok: true };
       });
@@ -574,10 +607,14 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
     if (delivering) return;
     delivering = true;
     try {
-      const pending = all(`SELECT notices.*, players.telegram, players.locale FROM notices JOIN players ON players.id = notices.player
+      const pending = all(`SELECT notices.*, players.telegram, players.locale, players.notifyPrefs FROM notices JOIN players ON players.id = notices.player
         WHERE notices.done = 0 AND notices.due <= ? AND players.telegram IS NOT NULL ORDER BY notices.due LIMIT 10`, Date.now());
       for (const notice of pending) {
         if (!get('SELECT 1 FROM notices WHERE id = ? AND done = 0', notice.id)) continue;
+        if (!parseNotifyPrefs(notice.notifyPrefs)[noticeCategory(notice.id)]) {
+          run('UPDATE notices SET done = 1 WHERE id = ?', notice.id);
+          continue;
+        }
         try {
           await botRequest(token, 'sendMessage', { chat_id: notice.telegram, text: translate(notice.locale, notice.text),
             reply_markup: miniAppButton(translate(notice.locale, 'Открыть игру'), { room: notice.room }) });

@@ -242,6 +242,9 @@ a { color: var(--accent); }
 .setting-link + .setting-link { border-top-color: var(--line); }
 .setting-row > .button, .setting-status { flex: 0 0 auto; }
 .setting-status { display: flex; align-items: center; gap: 5px; color: var(--accent); font-size: .85rem; }
+.setting-status.is-muted { color: var(--muted); }
+.notify-prefs { margin-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 4px; }
+.notify-prefs .setting-row { min-height: 54px; padding-top: 10px; }
 .setting-row select { width: auto; max-width: 48%; }
 .switch { position: relative; width: 49px; height: 44px; flex: 0 0 auto; cursor: pointer; }
 .switch input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }

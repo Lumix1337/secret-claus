@@ -3,7 +3,7 @@ import { normalizeLanguage, translate, type Language } from '../shared/i18n.ts';
 import { ApiError, request } from './api';
 import { reconcileOpenedGift, toGameListItem, unreadChatSides, upsertRoomSummary } from './game-state';
 import { loadTelegram, triggerHaptic, type TelegramWebApp } from './telegram-webapp';
-import type { Chat, Config, Exclusion, GameDetails, GameListItem, GameModal, GameOutcome, Gift, GiftStatus, Profile, ProfileChanges, RevealData, Room, Side, View, Wishlist } from './types';
+import type { Chat, Config, Exclusion, GameDetails, GameListItem, GameModal, GameOutcome, Gift, GiftStatus, NotificationPrefs, Profile, ProfileChanges, RevealData, Room, Side, View, Wishlist } from './types';
 
 const languageKey = 'santa.language';
 const sessionKey = 'santa.session';
@@ -666,5 +666,11 @@ export function useGame() {
         announce(allowed ? 'Уведомления включены' : 'Уведомления можно включить позже');
       });
     },
+    notificationPrefs: (prefs: NotificationPrefs) => runAction(async () => {
+      await api('/profile/notifications', 'PUT', prefs);
+      const me = currentState.current.me;
+      if (me) update({ me: { ...me, notifications: prefs } });
+      triggerHaptic(currentState.current.telegram, 'light');
+    }),
   };
 }

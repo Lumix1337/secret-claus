@@ -21,7 +21,8 @@ export function openStore(path, demo) {
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS players (
       id TEXT PRIMARY KEY, identity TEXT UNIQUE, telegram TEXT, name TEXT NOT NULL,
-      avatar TEXT NOT NULL, defaults TEXT NOT NULL DEFAULT '{}', deleted INTEGER NOT NULL DEFAULT 0, locale TEXT
+      avatar TEXT NOT NULL, defaults TEXT NOT NULL DEFAULT '{}', deleted INTEGER NOT NULL DEFAULT 0, locale TEXT,
+      notifyPrefs TEXT
     );
     CREATE TABLE IF NOT EXISTS sessions (
       hash TEXT PRIMARY KEY, player TEXT NOT NULL REFERENCES players(id), expires INTEGER NOT NULL
@@ -85,9 +86,9 @@ export function openStore(path, demo) {
   }
 
   transaction(() => {
-    if (!all('PRAGMA table_info(players)').some(({ name }) => name === 'locale')) {
-      database.exec('ALTER TABLE players ADD COLUMN locale TEXT');
-    }
+    const playerColumns = new Set(all('PRAGMA table_info(players)').map(({ name }) => name));
+    if (!playerColumns.has('locale')) database.exec('ALTER TABLE players ADD COLUMN locale TEXT');
+    if (!playerColumns.has('notifyPrefs')) database.exec('ALTER TABLE players ADD COLUMN notifyPrefs TEXT');
     const roomColumns = new Set(all('PRAGMA table_info(rooms)').map(({ name }) => name));
     if (!roomColumns.has('drawDay')) database.exec('ALTER TABLE rooms ADD COLUMN drawDay TEXT');
     if (!roomColumns.has('giftDay')) database.exec('ALTER TABLE rooms ADD COLUMN giftDay TEXT');
@@ -120,7 +121,7 @@ export function openStore(path, demo) {
   }
 
   function authenticate(token) {
-    return get(`SELECT players.id, players.name, players.avatar, players.deleted, players.locale
+    return get(`SELECT players.id, players.name, players.avatar, players.deleted, players.locale, players.notifyPrefs
       FROM players JOIN sessions ON players.id = sessions.player
       WHERE sessions.hash = ? AND sessions.expires > ? AND players.deleted = 0`, sessionHash(token), Date.now());
   }
