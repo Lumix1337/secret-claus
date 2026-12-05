@@ -51,6 +51,7 @@ interface RoomProps {
   onView: (view: View) => void;
   onInvite: () => void;
   onDraw: () => void;
+  onEdit: () => void;
   onReveal: () => void;
   onWish: () => void;
   onExclusions: () => void;
@@ -58,7 +59,7 @@ interface RoomProps {
   onDelete: () => void;
 }
 
-export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onReveal, onWish, onExclusions, onOutcome, onDelete }: RoomProps) {
+export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onEdit, onReveal, onWish, onExclusions, onOutcome, onDelete }: RoomProps) {
   const { t, date, money, count } = useText();
   const reminderKey = 'santa.keep-open.' + room.id;
   const [reminderDismissed, setReminderDismissed] = useState(() => sessionStorage.getItem(reminderKey) === '1');
@@ -168,6 +169,7 @@ export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onRev
             </Button>}
             {canManage && <>
               {!drawn && !canDraw && <p className="field-note">{t('Для жеребьёвки нужны хотя бы три игрока.')}</p>}
+              {!drawn && <Button tone="outline" data-action="edit-room" disabled={busy} onClick={onEdit}>{t('Изменить игру')}</Button>}
               {!drawn && <Button tone="outline" data-action="exclusions" onClick={onExclusions}>
                 {t('Исключения')}{room.exclusions.length ? ' · ' + count(room.exclusions.length) : ''}
               </Button>}

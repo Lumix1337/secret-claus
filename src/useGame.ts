@@ -536,6 +536,18 @@ export function useGame() {
       triggerHaptic(currentState.current.telegram, 'light');
       announce('Игра создана');
     }),
+    editRoom: (details: GameDetails) => runAction(async () => {
+      const { id } = requireRoom();
+      await api(roomPath(id), 'PATCH', details);
+      const updatedRoom = await readRoom(id);
+      update({
+        room: updatedRoom,
+        rooms: upsertRoomSummary(currentState.current.rooms, toGameListItem(updatedRoom)),
+      });
+      closeModal();
+      triggerHaptic(currentState.current.telegram, 'light');
+      announce('Изменения сохранены');
+    }),
     draw: () => runAction(async () => {
       const { id } = requireRoom();
       await api(roomPath(id) + '/draw', 'POST');

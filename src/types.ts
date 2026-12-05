@@ -44,6 +44,7 @@ export interface GameDetails {
   giftAt: string;
   drawDay?: string | null;
   giftDay?: string | null;
+  autoDraw?: boolean;
   requestId?: string;
 }
 
@@ -123,7 +124,7 @@ export interface Chat {
 }
 
 export type GameModal =
-  | { kind: 'create' | 'draw' | 'exclusions' | 'delete' | 'delete-room' | 'reveal-pairs' }
+  | { kind: 'create' | 'edit-room' | 'draw' | 'exclusions' | 'delete' | 'delete-room' | 'reveal-pairs' }
   | { kind: 'join'; code?: string }
   | { kind: 'outcome'; outcome: GameOutcome }
   | { kind: 'invite'; code: string; url: string; title: string }

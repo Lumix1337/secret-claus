@@ -57,6 +57,7 @@ function MainView({ game, appearance }: { game: Game; appearance: Appearance }) 
     onCreate={() => game.showModal({ kind: 'create' })} onJoin={() => game.showModal({ kind: 'join' })} onRoom={game.room} />;
   if (view === 'room') return <RoomPage key={room.id} room={room} playerId={me.id} busy={game.busy} onView={game.view}
     onInvite={game.invite} onDraw={() => game.showModal({ kind: 'draw' })}
+    onEdit={() => game.showModal({ kind: 'edit-room' })}
     onReveal={() => game.showModal({ kind: 'reveal-pairs' })}
     onWish={() => void game.readWishlist(false)} onExclusions={() => game.showModal({ kind: 'exclusions' })}
     onOutcome={(outcome) => game.showModal({ kind: 'outcome', outcome })}

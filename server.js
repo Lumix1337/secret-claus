@@ -77,10 +77,91 @@ async function readJson(request, limit = 32768) {
   demand(false, 400, 'Не удалось прочитать данные.');
 }
 
-export function makeServer({ databasePath = ':memory:', demo = false, token, botUsername, webhookSecret, publicUrl } = {}) {
+export function makeServer({ databasePath = ':memory:', demo = false, token, botUsername, webhookSecret, publicUrl, rateLimits = { join: 20, session: 30, chat: 40 } } = {}) {
   const store = openStore(databasePath, demo);
   const { get, all, run, transaction, queue } = store;
   const inviteLink = (code) => token ? 'https://t.me/' + botUsername + '?start=i_' + code : '/?invite=' + code;
+  const RATE_WINDOW = 60000;
+  const rateBuckets = new Map();
+
+  function checkRate(bucket, key, limit) {
+    if (!limit || limit <= 0) return;
+    const now = Date.now();
+    const id = bucket + ':' + key;
+    let entry = rateBuckets.get(id);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + RATE_WINDOW };
+      rateBuckets.set(id, entry);
+    }
+    entry.count++;
+    if (entry.count > limit) {
+      const retryAfter = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+      throw Object.assign(new Error('Слишком много запросов. Подождите немного и попробуйте ещё раз.'), { status: 429, retryAfter });
+    }
+  }
+
+  function clientIp(request) {
+    const forwarded = request.headers['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.split(',')[0].trim();
+    return request.socket?.remoteAddress ?? 'local';
+  }
+
+  function validateRoomDetails(body) {
+    const title = field(body.title, 70);
+    const { budget, currency, drawDay, giftDay } = body;
+    demand(title && Number.isInteger(budget) && budget >= 1 && budget <= 10000000 && ['KZT', 'RUB', 'USD', 'EUR'].includes(currency),
+      400, 'Укажите название, бюджет и валюту.');
+    const dates = [body.drawAt, body.giftAt];
+    demand(dates.every((value) => typeof value === 'string' || Number.isFinite(value)),
+      400, 'Выберите будущую дату вручения, начиная с даты жеребьёвки.');
+    const [drawAt, giftAt] = dates.map((value) => new Date(value));
+    demand(Number.isFinite(+drawAt) && Number.isFinite(+giftAt) && +giftAt > Date.now() && +giftAt >= +drawAt && +giftAt < Date.now() + 730 * DAY,
+      400, 'Выберите будущую дату вручения, начиная с даты жеребьёвки.');
+    demand((drawDay === undefined && giftDay === undefined) || (calendarDay(drawDay) && calendarDay(giftDay) && giftDay >= drawDay),
+      400, 'Выберите будущую дату вручения, начиная с даты жеребьёвки.');
+    return {
+      title, budget, currency,
+      drawAt: drawAt.toISOString(), giftAt: giftAt.toISOString(),
+      drawDay, giftDay,
+      autoDraw: Boolean(body.autoDraw),
+    };
+  }
+
+  function performDraw(room) {
+    const players = all('SELECT player FROM members WHERE room = ?', room.id).map(({ player }) => player);
+    if (players.length < 3) return { ok: false, error: 'Для жеребьёвки нужны хотя бы три игрока.' };
+    const exclusions = all('SELECT first, second FROM exclusions WHERE room = ?', room.id).map(({ first, second }) => [first, second]);
+    const pairs = drawNames(players, exclusions);
+    if (!pairs) return { ok: false, error: 'С этими исключениями распределить подарки не получается. Измените исключения или пригласите ещё игрока.' };
+    for (const [giver, recipient] of pairs) {
+      run('INSERT INTO gifts(room, giver, recipient) VALUES(?,?,?)', room.id, giver, recipient);
+      if (token) {
+        queue('draw:' + room.id + ':' + giver, room.id, giver, 'Жеребьёвка прошла. Откройте свой конверт!');
+        queue('gift:' + room.id + ':' + giver, room.id, giver, 'Приближается вручение подарков!', Math.max(Date.now(), +new Date(room.giftAt) - DAY));
+      }
+    }
+    run('UPDATE rooms SET drawn = 1, autoDrawFailed = 0 WHERE id = ?', room.id);
+    return { ok: true };
+  }
+
+  function processScheduledDraws(now = Date.now()) {
+    const cutoff = new Date(now).toISOString();
+    const due = all('SELECT id FROM rooms WHERE drawn = 0 AND outcome IS NULL AND autoDraw = 1 AND autoDrawFailed = 0 AND drawAt <= ?', cutoff);
+    for (const { id } of due) {
+      transaction(() => {
+        const room = get('SELECT * FROM rooms WHERE id = ?', id);
+        if (!room || room.drawn || room.outcome || !room.autoDraw || room.autoDrawFailed || room.drawAt > cutoff) return;
+        const result = performDraw(room);
+        if (!result.ok) {
+          run('UPDATE rooms SET autoDrawFailed = 1 WHERE id = ?', room.id);
+          if (token) {
+            queue('autodraw-failed:' + room.id + ':' + room.drawAt, room.id, room.host,
+              'Автожеребьёвка не прошла: проверьте участников или исключения в комнате.');
+          }
+        }
+      });
+    }
+  }
   function miniAppButton(text, parameters = {}) {
     const url = new URL(publicUrl);
     for (const [key, value] of Object.entries(parameters)) url.searchParams.set(key, value);
@@ -102,7 +183,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       FROM members JOIN players ON players.id = members.player
       WHERE members.room = ? ORDER BY members.rowid`, room.id);
     const host = room.host === me.id;
-    const { id, code, title, budget, currency, drawAt, giftAt, drawDay, giftDay, drawn, revealed, revealedAt, outcome } = room;
+    const { id, code, title, budget, currency, drawAt, giftAt, drawDay, giftDay, drawn, revealed, revealedAt, autoDraw, outcome } = room;
     const thanksUpdatedAt = revealed ? (get('SELECT MAX(thanksAt) AS latest FROM gifts WHERE room = ?', id)?.latest ?? null) : null;
     const wishlistUpdatedAt = drawn ? (get('SELECT MAX(wishlistUpdatedAt) AS latest FROM members WHERE room = ?', id)?.latest ?? null) : null;
     let chatHeads = null;
@@ -116,7 +197,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
     }
     return {
       id, title, budget, currency, drawAt, giftAt, drawDay, giftDay,
-      drawn: Boolean(drawn), revealed: Boolean(revealed), revealedAt: revealedAt ?? null, thanksUpdatedAt, wishlistUpdatedAt, chatHeads,
+      drawn: Boolean(drawn), autoDraw: Boolean(autoDraw), revealed: Boolean(revealed), revealedAt: revealedAt ?? null, thanksUpdatedAt, wishlistUpdatedAt, chatHeads,
       outcome, host, hostId: room.host,
       code, invite: inviteLink(code),
       participants: roster.map((player) => ({ ...displayPlayer(player), ready: Boolean(player.ready) })),
@@ -233,6 +314,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       };
     }
     return writeJson((body) => {
+      checkRate('chat', me.id, rateLimits.chat);
       demandOpen(roomFor(id, me));
       const text = field(body.text, 1500);
       demand(text, 400, 'Введите сообщение.');
@@ -250,6 +332,17 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       const summary = new URL(request.url, 'http://local').searchParams.get('summary') === '1';
       return roomView(roomFor(id, me), me, !summary);
     }
+    if (!action && method === 'PATCH') return writeJson((body) => {
+      const room = roomFor(id, me);
+      demand(room.host === me.id, 403, 'Это действие доступно организатору.');
+      demandOpen(room);
+      demand(!room.drawn, 409, 'Жеребьёвка уже прошла.');
+      const details = validateRoomDetails(body);
+      run('UPDATE rooms SET title = ?, budget = ?, currency = ?, drawAt = ?, giftAt = ?, drawDay = ?, giftDay = ?, autoDraw = ?, autoDrawFailed = 0 WHERE id = ?',
+        details.title, details.budget, details.currency, details.drawAt, details.giftAt,
+        details.drawDay ?? null, details.giftDay ?? null, details.autoDraw ? 1 : 0, id);
+      return { ok: true };
+    });
     if (!action && method === 'DELETE') return write(() => {
       const room = roomFor(id, me);
       demand(room.host === me.id, 403, 'Это действие доступно организатору.');
@@ -293,6 +386,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
         400, 'Оба игрока должны быть в комнате.');
       if (method === 'DELETE') run('DELETE FROM exclusions WHERE room = ? AND first = ? AND second = ?', id, one, another);
       else run('INSERT OR IGNORE INTO exclusions VALUES(?,?,?)', id, one, another);
+      run('UPDATE rooms SET autoDrawFailed = 0 WHERE id = ?', id);
       return { ok: true };
     });
     if (action === 'draw' && method === 'POST') return write(() => {
@@ -300,19 +394,8 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       demand(room.host === me.id, 403, 'Жеребьёвку запускает организатор.');
       demandOpen(room);
       if (room.drawn) return { ok: true };
-      const players = all('SELECT player FROM members WHERE room = ?', id).map(({ player }) => player);
-      demand(players.length >= 3, 409, 'Для жеребьёвки нужны хотя бы три игрока.');
-      const exclusions = all('SELECT first, second FROM exclusions WHERE room = ?', id).map(({ first, second }) => [first, second]);
-      const pairs = drawNames(players, exclusions);
-      demand(pairs, 409, 'С этими исключениями распределить подарки не получается. Измените исключения или пригласите ещё игрока.');
-      for (const [giver, recipient] of pairs) {
-        run('INSERT INTO gifts(room, giver, recipient) VALUES(?,?,?)', id, giver, recipient);
-        if (token) {
-          queue('draw:' + id + ':' + giver, id, giver, 'Жеребьёвка прошла. Откройте свой конверт!');
-          queue('gift:' + id + ':' + giver, id, giver, 'Приближается вручение подарков!', Math.max(Date.now(), +new Date(room.giftAt) - DAY));
-        }
-      }
-      run('UPDATE rooms SET drawn = 1 WHERE id = ?', id);
+      const result = performDraw(room);
+      demand(result.ok, 409, result.error);
       return { ok: true };
     });
     if (action === 'gift' && method === 'GET') {
@@ -419,7 +502,10 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
         demoPlayers: demo ? demoPlayers : [],
       };
     }
-    if (method === 'POST' && path === '/api/session') return createSession(request);
+    if (method === 'POST' && path === '/api/session') {
+      checkRate('session', clientIp(request), rateLimits.session);
+      return createSession(request);
+    }
 
     const auth = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
     const me = auth && store.authenticate(auth);
@@ -445,32 +531,23 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       FROM rooms JOIN members ON members.room = rooms.id WHERE members.player = ? ORDER BY rooms.rowid DESC`, me.id, me.id);
 
     if (path === '/api/rooms' && method === 'POST') return writeJson((body) => {
-      const title = field(body.title, 70);
-      const { budget, currency, drawDay, giftDay, requestId } = body;
+      const { requestId } = body;
       demand(requestId === undefined || requestId === null || (typeof requestId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(requestId)),
         400, 'Не удалось прочитать данные.');
-      demand(title && Number.isInteger(budget) && budget >= 1 && budget <= 10000000 && ['KZT', 'RUB', 'USD', 'EUR'].includes(currency),
-        400, 'Укажите название, бюджет и валюту.');
-      const dates = [body.drawAt, body.giftAt];
-      demand(dates.every((value) => typeof value === 'string' || Number.isFinite(value)),
-        400, 'Выберите будущую дату вручения, начиная с даты жеребьёвки.');
-      const [drawAt, giftAt] = dates.map((value) => new Date(value));
-      demand(Number.isFinite(+drawAt) && Number.isFinite(+giftAt) && +giftAt > Date.now() && +giftAt >= +drawAt && +giftAt < Date.now() + 730 * DAY,
-        400, 'Выберите будущую дату вручения, начиная с даты жеребьёвки.');
-      demand((drawDay === undefined && giftDay === undefined) || (calendarDay(drawDay) && calendarDay(giftDay) && giftDay >= drawDay),
-        400, 'Выберите будущую дату вручения, начиная с даты жеребьёвки.');
+      const details = validateRoomDetails(body);
       if (typeof requestId === 'string') {
         const existing = get('SELECT id FROM rooms WHERE host = ? AND requestId = ?', me.id, requestId);
         if (existing) return { id: existing.id };
       }
       const id = store.createRoom(me.id, {
-        title, budget, currency, drawAt: drawAt.toISOString(), giftAt: giftAt.toISOString(), drawDay, giftDay,
+        ...details,
         requestId: typeof requestId === 'string' ? requestId : null,
       });
       return { id };
     });
 
     if (method === 'POST' && path === '/api/join') return writeJson(({ code }) => {
+      checkRate('join', me.id, rateLimits.join);
       const room = get('SELECT * FROM rooms WHERE code = ? AND EXISTS (SELECT 1 FROM members WHERE room = rooms.id)',
         field(code, 30).toUpperCase());
       demand(room, 404, 'Приглашение не найдено. Проверьте код.');
@@ -479,6 +556,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
         demand(!room.drawn, 409, 'Жеребьёвка уже прошла. Состав игры закрыт.');
         demand(get('SELECT COUNT(*) AS count FROM members WHERE room = ?', room.id).count < 60, 409, 'В комнате уже 60 участников.');
         run('INSERT INTO members(room, player, wishlist) VALUES(?,?,NULL)', room.id, me.id);
+        run('UPDATE rooms SET autoDrawFailed = 0 WHERE id = ?', room.id);
       }
       return { id: room.id };
     });
@@ -553,11 +631,24 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       response.statusCode = error.status ?? 500;
       response.setHeader('Content-Type', 'application/json; charset=utf-8');
       if (response.statusCode === 413) response.setHeader('Connection', 'close');
+      if (error.retryAfter) response.setHeader('Retry-After', String(error.retryAfter));
       response.end(JSON.stringify({ error: translate(request.headers['x-santa-language'],
         error.status ? error.message : 'Сервер не смог выполнить запрос. Попробуйте ещё раз.') }));
     }
   });
-  const timer = token && setInterval(() => processNotices().catch(() => console.error('Failed to process Telegram notifications')), 12000);
+  const timer = setInterval(() => {
+    const now = Date.now();
+    for (const [key, entry] of rateBuckets) {
+      if (entry.resetAt <= now) rateBuckets.delete(key);
+    }
+    try {
+      processScheduledDraws(now);
+    } catch {
+      console.error('Failed to process scheduled draws');
+    }
+    if (token) processNotices().catch(() => console.error('Failed to process Telegram notifications'));
+  }, 12000);
+  server.runScheduledDraws = processScheduledDraws;
   server.on('close', () => {
     clearInterval(timer);
     store.database.close();
