@@ -1,7 +1,7 @@
 import { paint } from './art.js';
 import { characterChoices } from './character-choices.js';
 import { icon } from './icons.js';
-import { setSnow, snowEnabled } from './snow.js';
+import { setSnow, setSnowColor, snowEnabled } from './snow.js';
 import { prepareWishlistPhoto } from './wishlist-photo.js';
 import { formatGameDate, normalizeLanguage, translate } from './i18n.js';
 
@@ -10,6 +10,8 @@ const dialog = document.querySelector('#dialog');
 const toast = document.querySelector('#toast');
 const query = new URLSearchParams(location.search);
 const languageKey = 'santa.language';
+const themeKey = 'santa.theme';
+const themes = [['pine', 'Тёмная'], ['red-white', 'Красно-белая']];
 let savedLanguage = localStorage.getItem(languageKey);
 let language = normalizeLanguage(savedLanguage);
 const t = (text, values) => translate(language, text, values);
@@ -78,6 +80,36 @@ function languagePicker() {
   return '<div class="language-picker" role="group" aria-label="' + t('Язык интерфейса') + '">' + languages.map(([code, label, name]) =>
     '<button type="button" class="button outline" data-action="language" data-value="' + code +
     '" aria-pressed="' + (code === language) + '" aria-label="' + name + '" lang="' + code + '">' + label + '</button>').join('') + '</div>';
+}
+
+function syncThemeColors() {
+  const colors = getComputedStyle(document.documentElement);
+  const background = colors.getPropertyValue('--bg').trim();
+  const panel = colors.getPropertyValue('--side').trim();
+  document.querySelector('meta[name="theme-color"]').content = panel;
+  setSnowColor(colors.getPropertyValue('--snow-color').trim());
+
+  const telegram = state.telegram;
+  if (telegram?.isVersionAtLeast('6.1')) telegram.setBackgroundColor(background);
+  if (telegram?.isVersionAtLeast('7.0')) telegram.setHeaderColor(panel);
+  if (telegram?.isVersionAtLeast('7.10')) telegram.setBottomBarColor(panel);
+}
+
+function applyTheme(value) {
+  const theme = themes.some(([key]) => key === value) ? value : 'pine';
+  document.documentElement.dataset.theme = theme;
+  const selected = app.querySelector('.theme-picker input[value="' + theme + '"]');
+  if (selected) selected.checked = true;
+  syncThemeColors();
+}
+
+function themePicker() {
+  return '<fieldset class="theme-picker"><legend>' + t('Тема') + '</legend><div class="theme-options">' +
+    themes.map(([key, label]) => '<label class="theme-option"><input type="radio" name="theme" value="' + key +
+      '"' + (document.documentElement.dataset.theme === key ? ' checked' : '') +
+      '><span class="theme-option-face"><span class="theme-swatch" data-palette="' + key + '" aria-hidden="true"></span>' +
+      '<span class="theme-option-caption"><span>' + t(label) + '</span><span class="theme-radio" aria-hidden="true">' +
+      icon('check') + '</span></span></span></label>').join('') + '</div></fieldset>';
 }
 
 function render(revealGift = false) {
@@ -186,7 +218,8 @@ function settingsPage() {
   return '<div class="settings-title">' + button('view', icon('chevron') + t('К профилю'), 'quiet back-link', 'profile') +
     '<div class="page-title"><h1>' + t('Настройки') + '</h1></div></div><div class="settings-list">' +
     '<section class="panel settings-panel"><h2>' + t('Язык интерфейса') + '</h2><div class="setting-row">' + languagePicker() + '</div></section>' +
-    '<section class="panel settings-panel"><h2>' + t('Оформление') + '</h2><div class="setting-row"><div class="setting-icon">' + icon('snow') +
+    '<section class="panel settings-panel"><h2>' + t('Оформление') + '</h2>' + themePicker() +
+    '<div class="setting-row"><div class="setting-icon">' + icon('snow') +
     '</div><div class="setting-copy"><strong id="snow-title">' + t('Снег на фоне') + '</strong><p id="snow-description">' + t('Настройка сохраняется на этом устройстве.') + '</p></div>' + switcher +
     '</div></section>' + (config.telegram
       ? '<section class="panel settings-panel"><h2>' + t('Уведомления') + '</h2><div class="setting-row"><div class="setting-icon">' + icon('bell') +
@@ -770,11 +803,19 @@ document.addEventListener('input', (event) => {
 document.addEventListener('change', (event) => {
   if (event.target.matches('.wish-photo-input')) void selectWishPhoto(event.target);
   if (event.target.id === 'snow-setting') setSnow(event.target.checked);
+  if (event.target.matches('.theme-picker input:checked')) {
+    localStorage.setItem(themeKey, event.target.value);
+    applyTheme(event.target.value);
+  }
   if (event.target.id === 'demo-profile' && event.target.value !== '') {
     void act(() => startSession({ demo: Number(event.target.value) }));
   }
   const editor = event.target.closest('[data-form="profile"]');
   if (editor && event.target.matches('input[type="radio"]')) previewCharacter(editor);
+});
+
+window.addEventListener('storage', (event) => {
+  if (event.key === themeKey || event.key === null) applyTheme(localStorage.getItem(themeKey));
 });
 
 async function refreshThread() {
@@ -815,6 +856,7 @@ setInterval(async () => {
 }, 4000);
 
 async function boot() {
+  applyTheme(localStorage.getItem(themeKey));
   applyLanguage(language);
   state.config = await api('/config');
   if (state.config.telegram) {
@@ -827,6 +869,7 @@ async function boot() {
     });
     state.telegram = window.Telegram?.WebApp;
     if (!savedLanguage) applyLanguage(state.telegram?.initDataUnsafe?.user?.language_code);
+    syncThemeColors();
     state.telegram?.ready();
     state.telegram?.expand();
     state.notifications = state.telegram?.initDataUnsafe?.user?.allows_write_to_pm;

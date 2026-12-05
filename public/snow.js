@@ -8,6 +8,7 @@ let last = 0;
 let width;
 let height;
 let flakes = [];
+let snowColor = '#fff2dc';
 
 export function snowEnabled() {
   return preference === null ? !motion.matches : preference === 'on';
@@ -17,6 +18,10 @@ export function setSnow(enabled) {
   preference = enabled ? 'on' : 'off';
   localStorage.setItem(key, preference);
   syncAnimation();
+}
+
+export function setSnowColor(color) {
+  snowColor = color;
 }
 
 function resize() {
@@ -43,7 +48,7 @@ function animate(time) {
   const elapsed = last ? Math.min((time - last) / 1000, 0.09) : 0;
   last = time;
   ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = '#fff2dc';
+  ctx.fillStyle = snowColor;
   for (const flake of flakes) {
     flake.x += Math.sin(time / 1400 + flake.phase) * 11 * elapsed;
     flake.y += flake.speed * elapsed;
