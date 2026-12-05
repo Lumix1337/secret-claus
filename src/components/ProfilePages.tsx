@@ -109,8 +109,8 @@ export function LanguagePicker({ busy, onChange }: { busy: boolean; onChange: (l
   </div>;
 }
 
-export function ProfilePage({ profile, busy, onCharacter, onWishlist, onSettings }: {
-  profile: Profile; busy: boolean; onCharacter: () => void; onWishlist: () => void; onSettings: () => void;
+export function ProfilePage({ profile, busy, onCharacter, onSettings }: {
+  profile: Profile; busy: boolean; onCharacter: () => void; onSettings: () => void;
 }) {
   const { t } = useText();
   return <div className="profile-home">
@@ -122,12 +122,7 @@ export function ProfilePage({ profile, busy, onCharacter, onWishlist, onSettings
       </div>
     </section>
     <div className="panel profile-links">
-      <button type="button" className="setting-row setting-link" data-action="defaults" disabled={busy} onClick={onWishlist}>
-        <span className="setting-icon"><Icon name="list" /></span>
-        <span className="setting-copy"><strong>{t('Личный вишлист')}</strong><small>{t('Желания, ссылки и фото подарков')}</small></span>
-        <Icon name="chevron" />
-      </button>
-      <button type="button" className="setting-row setting-link" data-action="view" data-value="settings" onClick={onSettings}>
+      <button type="button" className="setting-row setting-link" data-action="view" data-value="settings" disabled={busy} onClick={onSettings}>
         <span className="setting-icon"><Icon name="settings" /></span>
         <span className="setting-copy"><strong>{t('Настройки')}</strong><small>{t('Оформление и данные аккаунта')}</small></span>
         <Icon name="chevron" />

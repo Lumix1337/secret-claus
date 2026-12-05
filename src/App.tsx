@@ -49,7 +49,7 @@ function MainView({ game, appearance }: { game: Game; appearance: Appearance }) 
   const { config, me, room, view, viewLoading, rooms, side, gift, reveal, revealData, chat, notifications } = game.state;
   if (view === 'profile' && me) return <ProfilePage profile={me} busy={game.busy}
     onCharacter={() => game.showModal({ kind: 'character', profile: me })}
-    onWishlist={() => void game.readWishlist(true)} onSettings={() => void game.view('settings')} />;
+    onSettings={() => void game.view('settings')} />;
   if (view === 'settings' && config) return <SettingsPage config={config} theme={appearance.theme} snow={appearance.snow} notifications={notifications}
     notificationsEnabled={me?.notificationsEnabled ?? true}
     busy={game.busy} onBack={() => void game.view('profile')} onLanguage={game.language} onSnow={appearance.changeSnow}
@@ -61,7 +61,7 @@ function MainView({ game, appearance }: { game: Game; appearance: Appearance }) 
     onInvite={game.invite} onDraw={() => game.showModal({ kind: 'draw' })}
     onEdit={() => game.showModal({ kind: 'edit-room' })}
     onReveal={() => game.showModal({ kind: 'reveal-pairs' })}
-    onWish={() => void game.readWishlist(false)} onExclusions={() => game.showModal({ kind: 'exclusions' })}
+    onWish={() => void game.readWishlist()} onExclusions={() => game.showModal({ kind: 'exclusions' })}
     onOutcome={(outcome) => game.showModal({ kind: 'outcome', outcome })}
     onDelete={() => game.showModal({ kind: 'delete-room' })} />;
   if (view === 'gift') return <GiftPage key={room.id} room={room} playerId={me.id} gift={gift} reveal={reveal}

@@ -132,5 +132,5 @@ export type GameModal =
   | { kind: 'outcome'; outcome: GameOutcome }
   | { kind: 'invite'; code: string; url: string; title: string }
   | { kind: 'character'; profile: Profile }
-  | { kind: 'wishlist'; wishlist: Wishlist; personal: boolean }
+  | { kind: 'wishlist'; wishlist: Wishlist }
   | { kind: 'thanks'; thanks: GiftThanks | null; santaName: string };
