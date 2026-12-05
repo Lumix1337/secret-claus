@@ -9,6 +9,8 @@ const sessionKey = 'santa.session';
 const roomKey = 'santa.room';
 const chatWindow = 100;
 
+const roomPath = (id: string) => '/rooms/' + id;
+
 interface GameState {
   token: string | null;
   language: Language;
@@ -39,27 +41,28 @@ function initialState(): GameState {
 
 export function useGame() {
   const [state, setState] = useState(initialState);
-  const latest = useRef(state);
+  // Requests and timers need the updated state before React renders it.
+  const currentState = useRef(state);
   const [busy, setBusy] = useState(false);
-  const acting = useRef(false);
-  const polling = useRef(false);
-  const opened = useRef(new Set<string>());
+  const actionInProgress = useRef(false);
+  const pollInProgress = useRef(false);
+  const openedEnvelopes = useRef(new Set<string>());
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number>(0);
 
   function update(patch: Partial<GameState>) {
-    const next = { ...latest.current, ...patch };
-    latest.current = next;
+    const next = { ...currentState.current, ...patch };
+    currentState.current = next;
     setState(next);
   }
 
-  const text = (value: string) => translate(latest.current.language, value);
+  const text = (value: string) => translate(currentState.current.language, value);
   const api = <T,>(path: string, method?: string, body?: object) => {
-    const { token, language } = latest.current;
+    const { token, language } = currentState.current;
     return request<T>(path, token, language, method, body);
   };
-  const readRoom = (id: string) => api<Room>('/rooms/' + id + '?summary=1');
-  const chatPath = (id: string, side: Side) => '/rooms/' + id + '/chat?side=' + side;
+  const readRoom = (id: string) => api<Room>(roomPath(id) + '?summary=1');
+  const chatPath = (id: string, side: Side) => roomPath(id) + '/chat?side=' + side;
   const readChat = (id: string, side: Side, after = 0) => api<Chat>(chatPath(id, side) + '&sync=1&after=' + after);
 
   function announce(message: string) {
@@ -76,27 +79,27 @@ export function useGame() {
     update({ modal: null, modalError: '' });
   }
 
-  async function run(task: () => void | Promise<void>) {
-    if (acting.current) return false;
-    acting.current = true;
+  async function runAction(task: () => void | Promise<void>) {
+    if (actionInProgress.current) return false;
+    actionInProgress.current = true;
     setBusy(true);
-    if (latest.current.modalError) update({ modalError: '' });
+    if (currentState.current.modalError) update({ modalError: '' });
     try {
       await task();
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : text('Сервер не смог выполнить запрос. Попробуйте ещё раз.');
-      if (latest.current.modal) update({ modalError: message });
+      if (currentState.current.modal) update({ modalError: message });
       else announce(message);
       return false;
     } finally {
-      acting.current = false;
+      actionInProgress.current = false;
       setBusy(false);
     }
   }
 
   function requireRoom() {
-    const room = latest.current.room;
+    const room = currentState.current.room;
     if (!room) throw new Error(text('Игра не найдена.'));
     return room;
   }
@@ -110,16 +113,16 @@ export function useGame() {
   async function initializePlayer() {
     const [me, rooms] = await Promise.all([api<Profile>('/profile?summary=1'), api<GameListItem[]>('/rooms')]);
     const query = new URLSearchParams(location.search);
-    const start = latest.current.telegram?.initDataUnsafe?.start_param ?? query.get('tgWebAppStartParam') ?? '';
-    const invite = query.get('invite') ?? (start.startsWith('i_') ? start.slice(2) : '');
-    const linked = query.get('room') ?? (start.startsWith('g_') ? start.slice(2) : sessionStorage.getItem(roomKey));
+    const startParam = currentState.current.telegram?.initDataUnsafe?.start_param ?? query.get('tgWebAppStartParam') ?? '';
+    const invite = query.get('invite') ?? (startParam.startsWith('i_') ? startParam.slice(2) : '');
+    const linked = query.get('room') ?? (startParam.startsWith('g_') ? startParam.slice(2) : sessionStorage.getItem(roomKey));
     const firstRoom = rooms.find(({ id }) => id === linked) ?? rooms[0];
     const room = firstRoom ? await readRoom(firstRoom.id) : null;
     if (room) sessionStorage.setItem(roomKey, room.id);
-    opened.current.clear();
+    openedEnvelopes.current.clear();
     update({
       me, rooms, room, view: room ? 'room' : 'rooms', gift: null, reveal: false, side: 'giving', chat: null,
-      language: !localStorage.getItem(languageKey) && me.locale ? normalizeLanguage(me.locale) : latest.current.language,
+      language: !localStorage.getItem(languageKey) && me.locale ? normalizeLanguage(me.locale) : currentState.current.language,
       modal: invite ? { kind: 'join', code: invite } : null, modalError: '',
     });
   }
@@ -132,31 +135,38 @@ export function useGame() {
     await initializePlayer();
   }
 
+  async function initializeTelegram() {
+    const telegram = await loadTelegram(text);
+    telegram?.ready();
+    telegram?.expand();
+    const user = telegram?.initDataUnsafe?.user;
+    update({
+      telegram,
+      notifications: Boolean(user?.allows_write_to_pm),
+      language: localStorage.getItem(languageKey) ? currentState.current.language : normalizeLanguage(user?.language_code),
+    });
+  }
+
+  async function restoreSession() {
+    try {
+      await initializePlayer();
+      return true;
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 401) throw error;
+      sessionStorage.removeItem(sessionKey);
+      update({ token: null });
+      return false;
+    }
+  }
+
   const boot = useEffectEvent(async () => {
     try {
       const config = await api<Config>('/config');
       update({ config });
-      if (config.telegram) {
-        const telegram = await loadTelegram(text);
-        telegram?.ready();
-        telegram?.expand();
-        update({
-          telegram,
-          notifications: Boolean(telegram?.initDataUnsafe?.user?.allows_write_to_pm),
-          language: localStorage.getItem(languageKey) ? latest.current.language : normalizeLanguage(telegram?.initDataUnsafe?.user?.language_code),
-        });
-      }
-      if (latest.current.token) {
-        try {
-          await initializePlayer();
-          return;
-        } catch (error) {
-          if (!(error instanceof ApiError) || error.status !== 401) throw error;
-          sessionStorage.removeItem(sessionKey);
-          update({ token: null });
-        }
-      }
-      const initData = latest.current.telegram?.initData;
+      if (config.telegram) await initializeTelegram();
+      if (currentState.current.token && await restoreSession()) return;
+
+      const initData = currentState.current.telegram?.initData;
       if (initData) await startSession({ initData });
     } catch (error) {
       update({ failure: error instanceof Error ? error.message : text('Сервер не смог выполнить запрос. Попробуйте ещё раз.') });
@@ -170,40 +180,46 @@ export function useGame() {
     return () => window.clearTimeout(toastTimer.current);
   }, []);
 
-  async function navigate(view: View, side = latest.current.side) {
-    const { room } = latest.current;
+  async function navigate(view: View, side = currentState.current.side) {
+    const { room } = currentState.current;
     const patch: Partial<GameState> = { view, side, reveal: false };
     if (view === 'profile') patch.me = await api<Profile>('/profile?summary=1');
     if (view === 'rooms') patch.rooms = await api<GameListItem[]>('/rooms');
     if (room && (view === 'room' || view === 'chat' || view === 'gift')) {
-      const fresh = await readRoom(room.id);
-      patch.room = fresh;
-      if (view === 'chat') patch.chat = fresh.drawn ? await readChat(room.id, side) : null;
-      if (view === 'gift') patch.gift = fresh.drawn && fresh.outcome !== 'cancelled' && opened.current.has(room.id)
-        ? await api<Gift>('/rooms/' + room.id + '/gift') : null;
+      const updatedRoom = await readRoom(room.id);
+      patch.room = updatedRoom;
+      if (view === 'chat') patch.chat = updatedRoom.drawn ? await readChat(room.id, side) : null;
+      if (view === 'gift') {
+        const showOpenedEnvelope = updatedRoom.drawn && updatedRoom.outcome !== 'cancelled' && openedEnvelopes.current.has(room.id);
+        patch.gift = showOpenedEnvelope ? await api<Gift>(roomPath(room.id) + '/gift') : null;
+      }
     }
     update(patch);
   }
 
-  async function refreshChat(sent = false) {
-    const { room, side, chat } = latest.current;
+  async function refreshChat({ afterSend = false } = {}) {
+    const { room, side, chat } = currentState.current;
     if (!room || !chat) return;
-    const fresh = await readChat(room.id, side, chat.messages.at(-1)?.id);
-    const active = latest.current;
-    if (active.room?.id !== room.id || active.view !== 'chat' || active.side !== side ||
-        active.chat !== chat || (!sent && acting.current)) return;
-    const currentRoom = fresh.outcome && fresh.outcome !== active.room.outcome
-      ? { ...active.room, outcome: fresh.outcome } : active.room;
-    if (fresh.canSend === chat.canSend && fresh.counterpartDeleted === chat.counterpartDeleted &&
-        !fresh.messages.length && currentRoom === active.room) return;
-    const messages = fresh.counterpartDeleted ? [] : [...chat.messages, ...fresh.messages].slice(-chatWindow);
-    update({ room: currentRoom, chat: { ...fresh, messages } });
+    const chatUpdate = await readChat(room.id, side, chat.messages.at(-1)?.id);
+    // The player may have switched conversations while the request was in flight.
+    const active = currentState.current;
+    if (active.room?.id !== room.id || active.view !== 'chat' || active.side !== side || active.chat !== chat) return;
+    if (!afterSend && actionInProgress.current) return;
+
+    const { outcome } = chatUpdate;
+    const outcomeChanged = outcome !== undefined && outcome !== active.room.outcome;
+    const sendAccessChanged = chatUpdate.canSend !== chat.canSend || chatUpdate.counterpartDeleted !== chat.counterpartDeleted;
+    if (!sendAccessChanged && !chatUpdate.messages.length && !outcomeChanged) return;
+
+    const updatedRoom = outcomeChanged ? { ...active.room, outcome } : active.room;
+    const messages = chatUpdate.counterpartDeleted ? [] : [...chat.messages, ...chatUpdate.messages].slice(-chatWindow);
+    update({ room: updatedRoom, chat: { ...chatUpdate, messages } });
   }
 
-  const refresh = useEffectEvent(async () => {
-    const { view, room, side, modal } = latest.current;
-    if (!room || modal || document.hidden || acting.current || polling.current) return;
-    polling.current = true;
+  const poll = useEffectEvent(async () => {
+    const { view, room, side, modal } = currentState.current;
+    if (!room || modal || document.hidden || actionInProgress.current || pollInProgress.current) return;
+    pollInProgress.current = true;
     try {
       if (view === 'chat' && room.drawn) {
         await refreshChat();
@@ -211,34 +227,36 @@ export function useGame() {
       }
       const watchingExchange = !room.outcome && (view === 'gift' || view === 'chat');
       if (view !== 'room' && !watchingExchange) return;
-      const fresh = await readRoom(room.id);
-      if (JSON.stringify(fresh) === JSON.stringify(room)) return;
-      const chat = view === 'chat' && fresh.drawn && !room.drawn ? await readChat(room.id, side) : latest.current.chat;
-      const active = latest.current;
-      if (active.room !== room || active.view !== view || active.side !== side || active.modal || acting.current || document.hidden) return;
-      update({ room: fresh, chat });
+      const updatedRoom = await readRoom(room.id);
+      if (JSON.stringify(updatedRoom) === JSON.stringify(room)) return;
+      const drawJustFinished = updatedRoom.drawn && !room.drawn;
+      const chat = view === 'chat' && drawJustFinished ? await readChat(room.id, side) : currentState.current.chat;
+      const active = currentState.current;
+      if (active.room !== room || active.view !== view || active.side !== side) return;
+      if (active.modal || actionInProgress.current || document.hidden) return;
+      update({ room: updatedRoom, chat });
     } catch {
       // The next refresh retries. Explicit actions show their own errors.
     } finally {
-      polling.current = false;
+      pollInProgress.current = false;
     }
   });
 
   useEffect(() => {
-    const timer = window.setInterval(() => void refresh(), 4000);
+    const timer = window.setInterval(() => void poll(), 4000);
     return () => window.clearInterval(timer);
   }, []);
 
   return {
     state, busy, toast,
     showModal, closeModal, announce,
-    view: (view: View) => run(() => navigate(view)),
-    side: (side: Side) => run(() => navigate('chat', side)),
-    room: (id: string) => run(() => selectRoom(id)),
-    demo: (demo: number) => run(() => startSession({ demo })),
-    language: (locale: Language) => run(async () => {
+    view: (view: View) => runAction(() => navigate(view)),
+    side: (side: Side) => runAction(() => navigate('chat', side)),
+    room: (id: string) => runAction(() => selectRoom(id)),
+    demo: (demo: number) => runAction(() => startSession({ demo })),
+    language: (locale: Language) => runAction(async () => {
       if (localStorage.getItem(languageKey) === locale) return;
-      if (latest.current.me) await api('/profile/language', 'PUT', { locale });
+      if (currentState.current.me) await api('/profile/language', 'PUT', { locale });
       localStorage.setItem(languageKey, locale);
       setToast('');
       update({ language: locale });
@@ -247,7 +265,7 @@ export function useGame() {
       const room = requireRoom();
       showModal({ kind: 'invite', code: room.code, url: new URL(room.invite, location.origin).href });
     },
-    join: (code: string) => run(async () => {
+    join: (code: string) => runAction(async () => {
       const { id } = await api<{ id: string }>('/join', 'POST', { code });
       const url = new URL(location.href);
       url.searchParams.delete('invite');
@@ -255,81 +273,81 @@ export function useGame() {
       await selectRoom(id);
       closeModal();
     }),
-    create: (details: GameDetails) => run(async () => {
+    create: (details: GameDetails) => runAction(async () => {
       const { id } = await api<{ id: string }>('/rooms', 'POST', details);
       await selectRoom(id);
       closeModal();
       announce('Игра создана');
     }),
-    draw: () => run(async () => {
+    draw: () => runAction(async () => {
       const { id } = requireRoom();
-      await api('/rooms/' + id + '/draw', 'POST');
+      await api(roomPath(id) + '/draw', 'POST');
       closeModal();
       await navigate('gift');
     }),
-    finish: (outcome: GameOutcome) => run(async () => {
+    finish: (outcome: GameOutcome) => runAction(async () => {
       const { id } = requireRoom();
-      await api('/rooms/' + id + '/outcome', 'PUT', { outcome });
+      await api(roomPath(id) + '/outcome', 'PUT', { outcome });
       await navigate('room');
       closeModal();
       announce(outcome === 'completed' ? 'Игра завершена' : 'Игра отменена');
     }),
-    exclusion: (method: 'PUT' | 'DELETE', pair: Exclusion) => run(async () => {
+    exclusion: (method: 'PUT' | 'DELETE', pair: Exclusion) => runAction(async () => {
       const { id } = requireRoom();
-      await api('/rooms/' + id + '/exclusions', method, pair);
+      await api(roomPath(id) + '/exclusions', method, pair);
       update({ room: await readRoom(id) });
     }),
-    openGift: () => run(async () => {
+    openGift: () => runAction(async () => {
       const { id } = requireRoom();
-      const gift = await api<Gift>('/rooms/' + id + '/gift');
-      opened.current.add(id);
+      const gift = await api<Gift>(roomPath(id) + '/gift');
+      openedEnvelopes.current.add(id);
       update({ gift, reveal: true });
     }),
-    status: (status: GiftStatus) => run(async () => {
+    status: (status: GiftStatus) => runAction(async () => {
       const { id } = requireRoom();
-      await api('/rooms/' + id + '/status', 'PUT', { status });
+      await api(roomPath(id) + '/status', 'PUT', { status });
       await navigate('gift');
       announce(status === 'bought' ? 'Покупка отмечена' : 'Получение отмечено');
     }),
-    send: (value: string) => run(async () => {
+    send: (value: string) => runAction(async () => {
       const { id } = requireRoom();
-      await api(chatPath(id, latest.current.side), 'POST', { text: value });
-      await refreshChat(true).catch(() => {});
+      await api(chatPath(id, currentState.current.side), 'POST', { text: value });
+      await refreshChat({ afterSend: true }).catch(() => {});
     }),
-    readWishlist: (personal: boolean) => run(async () => {
+    readWishlist: (personal: boolean) => runAction(async () => {
       const wishlist = personal
         ? (await api<{ wishlist: Wishlist }>('/profile')).wishlist
-        : await api<Wishlist>('/rooms/' + requireRoom().id + '/wishlist');
+        : await api<Wishlist>(roomPath(requireRoom().id) + '/wishlist');
       showModal({ kind: 'wishlist', wishlist, personal });
     }),
-    saveWishlist: (wishlist: Wishlist, personal: boolean) => run(async () => {
+    saveWishlist: (wishlist: Wishlist, personal: boolean) => runAction(async () => {
       if (personal) await api('/profile/wishlist', 'PUT', wishlist);
       else {
         const { id } = requireRoom();
-        await api('/rooms/' + id + '/wishlist', 'PUT', wishlist);
+        await api(roomPath(id) + '/wishlist', 'PUT', wishlist);
         update({ room: await readRoom(id) });
       }
       closeModal();
       announce('Вишлист сохранён');
     }),
-    saveProfile: (profile: ProfileChanges) => run(async () => {
+    saveProfile: (profile: ProfileChanges) => runAction(async () => {
       await api('/profile', 'PATCH', profile);
-      const { room } = latest.current;
+      const { room } = currentState.current;
       const [me, freshRoom] = await Promise.all([api<Profile>('/profile?summary=1'), room ? readRoom(room.id) : null]);
       update({ me, room: freshRoom, view: 'profile' });
       closeModal();
       announce('Персонаж сохранён');
     }),
-    deleteProfile: () => run(async () => {
+    deleteProfile: () => runAction(async () => {
       await api('/profile', 'DELETE');
       sessionStorage.removeItem(sessionKey);
-      opened.current.clear();
+      openedEnvelopes.current.clear();
       update({ token: null, me: null, rooms: [], room: null, gift: null, chat: null, view: 'rooms', reveal: false });
       closeModal();
       announce('Аккаунт удалён');
     }),
     notifications() {
-      const telegram = latest.current.telegram;
+      const telegram = currentState.current.telegram;
       if (!telegram?.requestWriteAccess || !telegram.isVersionAtLeast('6.9')) {
         announce('Откройте чат с ботом и нажмите «Старт».');
         return;
