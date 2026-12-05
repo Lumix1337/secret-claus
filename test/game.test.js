@@ -1,0 +1,169 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { makeServer } from '../server.js';
+
+const tinyJpeg = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAT/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABQb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCEAUq3/9k=', 'base64');
+const jpegComment = Buffer.alloc(40004, 0x61);
+jpegComment.writeUInt16BE(0xfffe, 0);
+jpegComment.writeUInt16BE(jpegComment.length - 2, 2);
+const photo = 'data:image/jpeg;base64,' + Buffer.concat([tinyJpeg.subarray(0, 2), jpegComment, tinyJpeg.subarray(2)]).toString('base64');
+
+test('invited players can complete an anonymous exchange with the organizer', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'santa-game-test-'));
+  const databasePath = join(directory, 'game.sqlite');
+  const server = makeServer({ databasePath, demo: true, token: 'notification-test', botUsername: 'test_bot' });
+  const pendingUploads = new Set();
+  t.after(async () => {
+    for (const release of pendingUploads) release();
+    await new Promise((resolve) => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port + '/api';
+
+  async function request(path, token, method = 'GET', body, status = 200, locale = 'ru') {
+    const response = await fetch(base + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-Santa-Language': locale, ...(token && { Authorization: 'Bearer ' + token }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const result = await response.json();
+    assert.equal(response.status, status, JSON.stringify(result));
+    return result;
+  }
+
+  async function beginSaving(path, token, fields) {
+    const remaining = Promise.withResolvers();
+    const arrived = new Promise((resolve) => {
+      server.once('request', (incoming) => incoming.once('data', resolve));
+    });
+    pendingUploads.add(remaining.resolve);
+    const payload = JSON.stringify(fields);
+    async function* body() {
+      yield payload.slice(0, 1);
+      await remaining.promise;
+      yield payload.slice(1);
+    }
+    const response = fetch(base + path, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: body(), duplex: 'half',
+    });
+    await arrived;
+    return async () => {
+      remaining.resolve();
+      pendingUploads.delete(remaining.resolve);
+      return response;
+    };
+  }
+
+  const [host, second, third, outsider] = await Promise.all([0, 1, 2, 3].map((demo) =>
+    request('/session', null, 'POST', { demo })));
+  await request('/profile/language', host.token, 'PUT', { locale: 'kk' });
+  assert.equal((await request('/profile', host.token)).locale, 'kk');
+  const nextSession = await request('/session', null, 'POST', { demo: 0 });
+  assert.equal((await request('/profile', nextSession.token)).locale, 'kk');
+  const drawAt = new Date(Date.now() + 86400000).toISOString();
+  const giftAt = new Date(Date.now() + 86400000 * 2).toISOString();
+  const players = [host, second, third];
+  const { id } = await request('/rooms', host.token, 'POST', {
+    title: 'Проверка обмена', budget: 10000, currency: 'KZT',
+    drawAt, giftAt, drawDay: drawAt.slice(0, 10), giftDay: giftAt.slice(0, 10),
+  });
+  const path = '/rooms/' + id;
+  const { code, drawDay, giftDay } = await request(path, host.token);
+  assert.equal(drawDay, drawAt.slice(0, 10));
+  assert.equal(giftDay, giftAt.slice(0, 10));
+  await request('/join', second.token, 'POST', { code });
+  await request('/join', third.token, 'POST', { code });
+  assert.equal((await request(path, outsider.token, 'GET', undefined, 404, 'en')).error, 'Game not found.');
+  assert.equal((await request(path, outsider.token, 'GET', undefined, 404, 'kk')).error, 'Ойын табылмады.');
+  await request(path + '/draw', second.token, 'POST', undefined, 403);
+
+  const exception = { first: host.player.id, second: second.player.id };
+  await request(path + '/exclusions', host.token, 'PUT', exception);
+  await request(path + '/draw', host.token, 'POST', undefined, 409);
+  await request(path + '/exclusions', host.token, 'DELETE', exception);
+  const hostWishlist = { items: [{ title: 'Личный список', photo }], avoid: '' };
+  for (const [hero, accessory] of [
+    ['rabbit', 'glasses'], ['cat', 'mustache'], ['deer', 'bow'], ['owl', 'earmuffs'], ['owl', 'crown'],
+  ]) {
+    const avatar = { hero, color: 'mint', accessory };
+    await request('/profile', host.token, 'PUT', { name: host.player.name, avatar, wishlist: hostWishlist });
+    assert.deepEqual((await request('/profile', host.token)).avatar, avatar);
+  }
+  assert.equal((await request('/profile', host.token)).wishlist.items[0].photo, photo);
+  assert.equal((await request(path + '/wishlist', host.token)).items[0].photo, photo);
+  await request(path + '/wishlist', host.token, 'PUT', {
+    items: [{ title: 'Неподходящий формат', photo: 'data:image/svg+xml;base64,PHN2Zz4=' }],
+  }, 400);
+  await Promise.all(players.map(({ token, player }) => request(path + '/wishlist', token, 'PUT', {
+    items: [{
+      title: 'Книга для ' + player.name, note: 'На русском', url: 'https://example.com/book',
+      ...(player.id === host.player.id ? { photo } : {}),
+    }],
+    avoid: 'Без свечей',
+  })));
+  assert.equal((await request(path + '/wishlist', host.token)).items[0].photo, photo);
+  assert.equal((await request(path + '/wishlist', second.token)).items[0].photo, undefined);
+  assert.equal(Object.hasOwn(await request(path + '?summary=1', host.token), 'wishlist'), false);
+  await Promise.all([1, 2].map(() => request(path + '/draw', host.token, 'POST')));
+  await request('/join', outsider.token, 'POST', { code }, 409);
+  await request(path + '/gift', outsider.token, 'GET', undefined, 404);
+
+  const gifts = await Promise.all(players.map(({ token }) => request(path + '/gift', token)));
+  assert.equal(new Set(gifts.map(({ recipient }) => recipient.id)).size, 3);
+  gifts.forEach((gift, index) => {
+    assert.notEqual(gift.recipient.id, players[index].player.id);
+    assert.equal(gift.wishlist.items[0].title, 'Книга для ' + gift.recipient.name);
+    assert.equal(gift.wishlist.items[0].photo, gift.recipient.id === host.player.id ? photo : undefined);
+    assert.deepEqual(Object.keys(gift).sort(), ['bought', 'hasSanta', 'received', 'recipient', 'wishlist']);
+  });
+  const hostView = await request(path, host.token);
+  assert.equal(hostView.host, true);
+  assert.deepEqual(hostView.progress, {total: 3, bought: 0, received: 0});
+  assert.equal(Object.hasOwn(hostView, 'gifts'), false);
+
+  const recipient = players.find(({ player }) => player.id === gifts[0].recipient.id);
+  await request(path + '/chat?side=giving', host.token, 'POST', { text: 'Подойдёт в мягкой обложке?' });
+  const messages = await request(path + '/chat?side=receiving', recipient.token);
+  assert.equal(messages[0].mine, false);
+  assert.equal(messages[0].text, 'Подойдёт в мягкой обложке?');
+  assert.deepEqual(Object.keys(messages[0]).sort(), ['id', 'mine', 'sentAt', 'text']);
+  await request(path + '/chat?side=receiving', recipient.token, 'POST', { text: 'Да!' });
+  assert.equal((await request(path + '/chat?side=giving', host.token))[1].text, 'Да!');
+  assert.equal((await request(path + '/chat?side=receiving', host.token)).length, 0);
+  await request(path + '/chat?side=receiving', outsider.token, 'GET', undefined, 404);
+
+  await Promise.all([1, 2].map(() => request(path + '/status', host.token, 'PUT', { status: 'bought' })));
+  await request(path + '/status', recipient.token, 'PUT', { status: 'received' });
+  assert.deepEqual((await request(path, host.token)).progress, {total: 3, bought: 1, received: 1});
+
+  const finishProfile = await beginSaving('/profile', host.token, { ...host.player, wishlist: hostWishlist });
+  const finishWishlist = await beginSaving(path + '/wishlist', nextSession.token, hostWishlist);
+  await request('/profile', host.token, 'DELETE');
+  const completedSaves = await Promise.all([finishProfile(), finishWishlist()]);
+  assert.deepEqual(completedSaves.map(({ status }) => status), [401, 401]);
+  await Promise.all(completedSaves.map((response) => response.json()));
+  await request('/profile', host.token, 'GET', undefined, 401);
+  assert.equal((await request(path + '/gift', recipient.token)).hasSanta, false);
+  assert.deepEqual(await request(path + '/chat?side=receiving', recipient.token), []);
+  const santa = players[gifts.findIndex((gift) => gift.recipient.id === host.player.id)];
+  const deletedGift = await request(path + '/gift', santa.token);
+  assert.equal(deletedGift.recipient.name, 'Игрок удалён');
+  assert.deepEqual(deletedGift.wishlist, {});
+
+  await request(path + '/chat?side=giving', recipient.token, 'POST', { text: 'Можно уточнить размер?' });
+  const database = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    const chatNotices = database.prepare("SELECT player FROM notices WHERE id LIKE 'chat:%'").all();
+    assert.deepEqual(chatNotices.map(({ player }) => player).sort(), [recipient.player.id, santa.player.id].sort());
+  } finally {
+    database.close();
+  }
+});
