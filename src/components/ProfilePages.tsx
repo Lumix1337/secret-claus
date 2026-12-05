@@ -13,7 +13,7 @@ const languages = [
 ] as const;
 const themes = [['pine', 'Тёмная'], ['red-white', 'Красно-белая']] as const;
 
-export function LanguagePicker({ busy, onChange }: { busy: boolean; onChange: (language: Language) => void }) {
+export function LanguagePicker({ busy, compact = false, onChange }: { busy: boolean; compact?: boolean; onChange: (language: Language) => void }) {
   const { language, t } = useText();
   const track = useRef<HTMLDivElement>(null);
   const dragStart = useRef<{ x: number; pointerId: number } | null>(null);
@@ -76,7 +76,7 @@ export function LanguagePicker({ busy, onChange }: { busy: boolean; onChange: (l
 
   return <div
     ref={track}
-    className={'language-picker' + (dragOffset !== null ? ' is-dragging' : '')}
+    className={'language-picker' + (compact ? ' is-compact' : '') + (dragOffset !== null ? ' is-dragging' : '')}
     role="radiogroup"
     aria-label={t('Язык интерфейса')}
     style={{ '--lang-index': thumbPosition } as CSSProperties}

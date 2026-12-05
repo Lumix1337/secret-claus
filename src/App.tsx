@@ -33,29 +33,39 @@ function SignIn({ game }: { game: Game }) {
   const { t } = useText();
   const { config, failure } = game.state;
 
-  return <main className="signin"><div className="signin-card panel">
-    <Brand />
-    {failure ? <><p>{failure}</p><a className="button secondary" href="/">{t('Открыть игру снова')}</a></> : <>
-      <h1>{t('Зимняя почта')}</h1>
-      {config?.demo ? <>
-        <p>{t('Выберите профиль, чтобы войти в демонстрационную комнату.')}</p>
-        <div className="demo-options">{config.demoPlayers.map((player, index) =>
-          <Button key={player.name} tone="pick" data-action="demo" data-value={index} disabled={game.busy} onClick={() => void game.demo(index)}>
-            <Avatar {...player.avatar} />{player.name}
-          </Button>,
-        )}</div>
-      </> : <p>{t('Войдите, чтобы создать игру или присоединиться к друзьям.')}</p>}
-      {config?.google && <button type="button" className="button google-btn" data-action="google-signin" disabled={game.busy} onClick={game.googleSignIn}>
-        <GoogleMark /><span>{t('Войти через Google')}</span>
-      </button>}
-      {config?.botUsername && <a className="button outline telegram-signin-link" href={'https://t.me/' + config.botUsername} target="_blank" rel="noopener noreferrer">
-        {t('Открыть бота в Telegram')}
-      </a>}
-      <div className="signin-lang">
-        <LanguagePicker busy={game.busy} onChange={game.language} />
-      </div>
-    </>}
-  </div></main>;
+  return <main className="signin">
+    <div className="signin-topbar">
+      <LanguagePicker compact busy={game.busy} onChange={game.language} />
+    </div>
+    <div className="signin-card panel">
+      {failure ? <>
+        <Brand />
+        <p>{failure}</p>
+        <a className="button secondary" href="/">{t('Открыть игру снова')}</a>
+      </> : <>
+        <div className="signin-head">
+          <span className="brand-mark signin-mark"><Icon name="gift" /></span>
+          <h1>{t('Тайный Санта')}</h1>
+        </div>
+        {config?.demo ? <>
+          <p>{t('Выберите профиль, чтобы войти в демонстрационную комнату.')}</p>
+          <div className="demo-options">{config.demoPlayers.map((player, index) =>
+            <Button key={player.name} tone="pick" data-action="demo" data-value={index} disabled={game.busy} onClick={() => void game.demo(index)}>
+              <Avatar {...player.avatar} />{player.name}
+            </Button>,
+          )}</div>
+        </> : <p>{t('Войдите, чтобы создать игру или присоединиться к друзьям.')}</p>}
+        <div className="signin-actions">
+          {config?.google && <button type="button" className="button google-btn" data-action="google-signin" disabled={game.busy} onClick={game.googleSignIn}>
+            <GoogleMark /><span>{t('Войти через Google')}</span>
+          </button>}
+          {config?.botUsername && <a className="button outline telegram-signin-link" href={'https://t.me/' + config.botUsername} target="_blank" rel="noopener noreferrer">
+            {t('Открыть бота в Telegram')}
+          </a>}
+        </div>
+      </>}
+    </div>
+  </main>;
 }
 
 function MainView({ game, appearance }: { game: Game; appearance: Appearance }) {
