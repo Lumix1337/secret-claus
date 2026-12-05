@@ -46,7 +46,7 @@ function SignIn({ game }: { game: Game }) {
 }
 
 function MainView({ game, appearance }: { game: Game; appearance: Appearance }) {
-  const { config, me, room, view, viewLoading, rooms, side, gift, reveal, chat, notifications } = game.state;
+  const { config, me, room, view, viewLoading, rooms, side, gift, reveal, revealData, chat, notifications } = game.state;
   if (view === 'profile' && me) return <ProfilePage profile={me} busy={game.busy}
     onCharacter={() => game.showModal({ kind: 'character', profile: me })}
     onWishlist={() => void game.readWishlist(true)} onSettings={() => void game.view('settings')} />;
@@ -57,11 +57,14 @@ function MainView({ game, appearance }: { game: Game; appearance: Appearance }) 
     onCreate={() => game.showModal({ kind: 'create' })} onJoin={() => game.showModal({ kind: 'join' })} onRoom={game.room} />;
   if (view === 'room') return <RoomPage key={room.id} room={room} playerId={me.id} busy={game.busy} onView={game.view}
     onInvite={game.invite} onDraw={() => game.showModal({ kind: 'draw' })}
+    onReveal={() => game.showModal({ kind: 'reveal-pairs' })}
     onWish={() => void game.readWishlist(false)} onExclusions={() => game.showModal({ kind: 'exclusions' })}
     onOutcome={(outcome) => game.showModal({ kind: 'outcome', outcome })}
     onDelete={() => game.showModal({ kind: 'delete-room' })} />;
-  if (view === 'gift') return <GiftPage room={room} gift={gift} reveal={reveal} busy={game.busy} loading={viewLoading}
-    onRoom={() => void game.view('room')} onOpen={game.openGift} onMessage={() => void game.side('giving')} onStatus={game.status} />;
+  if (view === 'gift') return <GiftPage key={room.id} room={room} playerId={me.id} gift={gift} reveal={reveal}
+    revealData={revealData} busy={game.busy} loading={viewLoading}
+    onRoom={() => void game.view('room')} onOpen={game.openGift} onMessage={() => void game.side('giving')} onStatus={game.status}
+    onThank={(thanks, santaName) => game.showModal({ kind: 'thanks', thanks, santaName })} />;
   return <ChatPage key={room.id + ':' + side} room={room} chat={chat} side={side} busy={game.busy} loading={viewLoading}
     onRoom={() => void game.view('room')} onSide={game.side} onSend={game.send} />;
 }

@@ -33,6 +33,17 @@ function displayPlayer(player) {
   return { id: player.id, name: player.name, avatar: JSON.parse(player.avatar), deleted: Boolean(player.deleted) };
 }
 
+function validatePhoto(photo, message) {
+  if (photo === undefined || photo === null || photo === '') return '';
+  const valid = typeof photo === 'string' && photo.length <= MAX_PHOTO_CHARS && photo.startsWith(JPEG_PREFIX);
+  const encoded = valid ? photo.slice(JPEG_PREFIX.length) : '';
+  const bytes = Buffer.from(encoded, 'base64');
+  demand(bytes.length >= 5 && bytes.toString('base64') === encoded &&
+    bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff && bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9,
+  400, message);
+  return photo;
+}
+
 function cleanWishlist(body) {
   const items = Array.isArray(body?.items) ? body.items.slice(0, 12).map((item) => {
     const title = field(item?.title, 100);
@@ -41,15 +52,8 @@ function cleanWishlist(body) {
     const photo = item?.photo ?? '';
     demand(!url || (/^https?:\/\/[^\s]+$/i.test(url) && URL.canParse(url)), 400, 'Укажите корректную ссылку с https:// или http://.');
     demand(title || (!note && !url && !photo), 400, 'Добавьте название к каждому желанию.');
-    if (photo !== '') {
-      const valid = typeof photo === 'string' && photo.length <= MAX_PHOTO_CHARS && photo.startsWith(JPEG_PREFIX);
-      const encoded = valid ? photo.slice(JPEG_PREFIX.length) : '';
-      const bytes = Buffer.from(encoded, 'base64');
-      demand(bytes.length >= 5 && bytes.toString('base64') === encoded &&
-        bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff && bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9,
-      400, 'Загрузите фото через поле карточки желания.');
-    }
-    return photo ? { title, note, url, photo } : { title, note, url };
+    const checkedPhoto = validatePhoto(photo, 'Загрузите фото через поле карточки желания.');
+    return checkedPhoto ? { title, note, url, photo: checkedPhoto } : { title, note, url };
   }).filter((item) => item.title) : [];
   return { items, avoid: field(body?.avoid, 350) };
 }
@@ -98,9 +102,12 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       FROM members JOIN players ON players.id = members.player
       WHERE members.room = ? ORDER BY members.rowid`, room.id);
     const host = room.host === me.id;
-    const { id, code, title, budget, currency, drawAt, giftAt, drawDay, giftDay, drawn, outcome } = room;
+    const { id, code, title, budget, currency, drawAt, giftAt, drawDay, giftDay, drawn, revealed, revealedAt, outcome } = room;
+    const thanksUpdatedAt = revealed ? (get('SELECT MAX(thanksAt) AS latest FROM gifts WHERE room = ?', id)?.latest ?? null) : null;
     return {
-      id, title, budget, currency, drawAt, giftAt, drawDay, giftDay, drawn: Boolean(drawn), outcome, host, hostId: room.host,
+      id, title, budget, currency, drawAt, giftAt, drawDay, giftDay,
+      drawn: Boolean(drawn), revealed: Boolean(revealed), revealedAt: revealedAt ?? null, thanksUpdatedAt,
+      outcome, host, hostId: room.host,
       code, invite: inviteLink(code),
       participants: roster.map((player) => ({ ...displayPlayer(player), ready: Boolean(player.ready) })),
       exclusions: host ? all('SELECT first, second FROM exclusions WHERE room = ? ORDER BY first, second', id) : [],
@@ -179,6 +186,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
           AND (gifts.giver = ? OR gifts.recipient = ?))`, me.id, me.id);
         run('DELETE FROM members WHERE player = ? AND room IN (SELECT id FROM rooms WHERE drawn = 0 AND outcome IS NULL)', me.id);
         run('UPDATE members SET wishlist = NULL WHERE player = ?', me.id);
+        run('UPDATE gifts SET thanksText = NULL, thanksPhoto = NULL, thanksAt = NULL WHERE recipient = ?', me.id);
         run(`UPDATE rooms SET host = COALESCE((
           SELECT members.player FROM members JOIN players ON players.id = members.player
           WHERE members.room = rooms.id AND players.deleted = 0 AND players.id != ?
@@ -246,7 +254,11 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       demandOpen(room);
       demand(outcome !== 'completed' || room.drawn, 409, 'Сначала проведите жеребьёвку.');
       run('UPDATE rooms SET outcome = ? WHERE id = ?', outcome, id);
-      run("DELETE FROM notices WHERE room = ? AND done = 0 AND (id LIKE 'gift:%' OR id LIKE 'draw:%')", id);
+      if (outcome === 'cancelled') {
+        run("DELETE FROM notices WHERE room = ? AND done = 0 AND (id LIKE 'gift:%' OR id LIKE 'draw:%' OR id LIKE 'reveal:%' OR id LIKE 'thanks:%')", id);
+      } else {
+        run("DELETE FROM notices WHERE room = ? AND done = 0 AND (id LIKE 'gift:%' OR id LIKE 'draw:%')", id);
+      }
       return { ok: true };
     });
     if (action === 'wishlist' && method === 'GET') {
@@ -312,6 +324,73 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       else run('UPDATE gifts SET received = 1 WHERE room = ? AND recipient = ?', room.id, me.id);
       return { ok: true };
     });
+    if (action === 'reveal' && method === 'POST') return write(() => {
+      const room = roomFor(id, me);
+      demand(room.host === me.id, 403, 'Это действие доступно организатору.');
+      demand(room.outcome !== 'cancelled', 409, 'Игра отменена');
+      demand(room.drawn, 409, 'Сначала проведите жеребьёвку.');
+      if (room.revealed) return { ok: true, revealedAt: room.revealedAt };
+      const revealedAt = new Date().toISOString();
+      run('UPDATE rooms SET revealed = 1, revealedAt = ? WHERE id = ?', revealedAt, id);
+      if (token) {
+        const players = all('SELECT player FROM members WHERE room = ?', id);
+        for (const { player } of players) {
+          queue('reveal:' + id + ':' + player, id, player, 'Пары раскрыты! Посмотрите, кто был вашим Тайным Сантой.');
+        }
+      }
+      return { ok: true, revealedAt };
+    });
+    if (action === 'reveal' && method === 'GET') {
+      const room = roomFor(id, me);
+      demand(room.outcome !== 'cancelled', 409, 'Игра отменена');
+      demand(room.drawn, 409, 'Жеребьёвка ещё не прошла.');
+      demand(room.revealed, 409, 'Пары ещё не раскрыты.');
+      const rows = all(`SELECT
+        g.id AS gId, g.name AS gName, g.avatar AS gAvatar, g.deleted AS gDeleted,
+        r.id AS rId, r.name AS rName, r.avatar AS rAvatar, r.deleted AS rDeleted,
+        gifts.bought, gifts.received, gifts.thanksText, gifts.thanksPhoto, gifts.thanksAt
+        FROM gifts
+        JOIN players g ON g.id = gifts.giver
+        JOIN players r ON r.id = gifts.recipient
+        JOIN members m ON m.room = gifts.room AND m.player = gifts.giver
+        WHERE gifts.room = ? ORDER BY m.rowid`, id);
+      const pairs = rows.map((row) => ({
+        giver: displayPlayer({ id: row.gId, name: row.gName, avatar: row.gAvatar, deleted: row.gDeleted }),
+        recipient: displayPlayer({ id: row.rId, name: row.rName, avatar: row.rAvatar, deleted: row.rDeleted }),
+        bought: Boolean(row.bought),
+        received: Boolean(row.received),
+        thanks: row.thanksText ? {
+          text: row.thanksText,
+          ...(row.thanksPhoto ? { photo: row.thanksPhoto } : {}),
+          sentAt: row.thanksAt,
+        } : null,
+      }));
+      const incoming = pairs.find((pair) => pair.recipient.id === me.id);
+      demand(incoming, 409, 'Жеребьёвка ещё не прошла.');
+      return {
+        revealedAt: room.revealedAt,
+        mySanta: incoming.giver,
+        canThank: !incoming.giver.deleted,
+        myThanks: incoming.thanks,
+        pairs,
+      };
+    }
+    if (action === 'thanks' && method === 'PUT') return writeJson((body) => {
+      const room = roomFor(id, me);
+      demand(room.outcome !== 'cancelled', 409, 'Игра отменена');
+      demand(room.drawn, 409, 'Жеребьёвка ещё не прошла.');
+      demand(room.revealed, 409, 'Пары ещё не раскрыты.');
+      const incoming = giftFor(room, me, 'receiving');
+      const santa = get('SELECT deleted FROM players WHERE id = ?', incoming.giver);
+      demand(!santa.deleted, 409, 'Ваш Санта удалил профиль.');
+      const text = field(body.text, 500);
+      demand(text, 400, 'Напишите несколько слов благодарности.');
+      const photo = validatePhoto(body.photo, 'Загрузите фото через форму благодарности.');
+      run('UPDATE gifts SET thanksText = ?, thanksPhoto = ?, thanksAt = ? WHERE room = ? AND recipient = ?',
+        text, photo || null, new Date().toISOString(), id, me.id);
+      if (token) queue('thanks:' + id + ':' + me.id, id, incoming.giver, 'Ваш получатель отправил благодарность за подарок!');
+      return { ok: true };
+    }, 32768 + MAX_PHOTO_CHARS);
     if (action === 'chat' && ['GET', 'POST'].includes(method)) {
       return roomChat(request, id, me, writeJson);
     }
@@ -350,7 +429,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       return profileApi(request, path, me, { write, writeJson });
     }
     if (path === '/api/rooms' && method === 'GET') return all(`SELECT rooms.id, title, budget, currency, drawAt, giftAt,
-      drawDay, giftDay, drawn, outcome, host = ? AS host, (SELECT COUNT(*) FROM members WHERE room = rooms.id) AS count
+      drawDay, giftDay, drawn, revealed, outcome, host = ? AS host, (SELECT COUNT(*) FROM members WHERE room = rooms.id) AS count
       FROM rooms JOIN members ON members.room = rooms.id WHERE members.player = ? ORDER BY rooms.rowid DESC`, me.id, me.id);
 
     if (path === '/api/rooms' && method === 'POST') return writeJson((body) => {
@@ -392,7 +471,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       return { id: room.id };
     });
 
-    const match = path.match(/^\/api\/rooms\/([a-f0-9-]+)(?:\/(wishlist|exclusions|draw|gift|chat|status|outcome))?$/);
+    const match = path.match(/^\/api\/rooms\/([a-f0-9-]+)(?:\/(wishlist|exclusions|draw|gift|chat|status|outcome|reveal|thanks))?$/);
     if (match) {
       const [, id, action] = match;
       return roomApi(request, id, action, me, { write, writeJson });

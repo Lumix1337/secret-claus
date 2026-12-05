@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { useText } from '../locale';
 import type { useGame } from '../useGame';
 import { CreateForm, Dialog, ExclusionsForm, InviteDialog, JoinForm } from './Dialogs';
-import { CharacterForm, WishlistForm } from './ProfileDialogs';
+import { CharacterForm, ThanksForm, WishlistForm } from './ProfileDialogs';
 import { Button } from './ui';
 
 type Game = ReturnType<typeof useGame>;
@@ -68,6 +68,24 @@ export default function ModalView({ game }: { game: Game }) {
     case 'wishlist':
       title = t(modal.personal ? 'Личный вишлист' : 'Вишлист для этой игры');
       contents = <WishlistForm wishlist={modal.wishlist} personal={modal.personal} busy={busy} onSave={game.saveWishlist} />;
+      break;
+    case 'reveal-pairs':
+      if (!room) return null;
+      title = t('Раскрыть пары?');
+      contents = <>
+        <p>{t('Все участники увидят, кто кому дарил подарок. Отменить раскрытие нельзя.')}</p>
+        {room.progress && <p>{t('Получение подтвердили {done} из {total} участников.', {
+          done: count(room.progress.received), total: count(room.progress.total),
+        })}</p>}
+        <form className="page-actions" data-form="reveal-pairs" onSubmit={(event) => { event.preventDefault(); void game.revealPairs(); }}>
+          <Button tone="outline" disabled={busy} onClick={game.closeModal}>{t('Назад')}</Button>
+          <Button tone="primary" type="submit" disabled={busy}>{t('Раскрыть пары')}</Button>
+        </form>
+      </>;
+      break;
+    case 'thanks':
+      title = t('Благодарность Санте');
+      contents = <ThanksForm thanks={modal.thanks} santaName={modal.santaName} busy={busy} onSave={game.saveThanks} />;
       break;
     case 'delete-room':
       if (!room) return null;

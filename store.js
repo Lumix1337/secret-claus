@@ -31,7 +31,8 @@ export function openStore(path, demo) {
       id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, host TEXT NOT NULL REFERENCES players(id),
       title TEXT NOT NULL, budget INTEGER NOT NULL, currency TEXT NOT NULL,
       drawAt TEXT NOT NULL, giftAt TEXT NOT NULL, drawn INTEGER NOT NULL DEFAULT 0, drawDay TEXT, giftDay TEXT,
-      outcome TEXT CHECK(outcome IN ('completed', 'cancelled')), requestId TEXT
+      outcome TEXT CHECK(outcome IN ('completed', 'cancelled')), requestId TEXT,
+      revealed INTEGER NOT NULL DEFAULT 0, revealedAt TEXT
     );
     CREATE TABLE IF NOT EXISTS members (
       room TEXT NOT NULL REFERENCES rooms(id), player TEXT NOT NULL REFERENCES players(id),
@@ -47,6 +48,7 @@ export function openStore(path, demo) {
     CREATE TABLE IF NOT EXISTS gifts (
       room TEXT NOT NULL, giver TEXT NOT NULL, recipient TEXT NOT NULL,
       bought INTEGER NOT NULL DEFAULT 0, received INTEGER NOT NULL DEFAULT 0,
+      thanksText TEXT, thanksPhoto TEXT, thanksAt TEXT,
       PRIMARY KEY(room, giver), UNIQUE(room, recipient),
       FOREIGN KEY(room, giver) REFERENCES members(room, player),
       FOREIGN KEY(room, recipient) REFERENCES members(room, player)
@@ -90,7 +92,13 @@ export function openStore(path, demo) {
     if (!roomColumns.has('giftDay')) database.exec('ALTER TABLE rooms ADD COLUMN giftDay TEXT');
     if (!roomColumns.has('outcome')) database.exec("ALTER TABLE rooms ADD COLUMN outcome TEXT CHECK(outcome IN ('completed', 'cancelled'))");
     if (!roomColumns.has('requestId')) database.exec('ALTER TABLE rooms ADD COLUMN requestId TEXT');
+    if (!roomColumns.has('revealed')) database.exec('ALTER TABLE rooms ADD COLUMN revealed INTEGER NOT NULL DEFAULT 0');
+    if (!roomColumns.has('revealedAt')) database.exec('ALTER TABLE rooms ADD COLUMN revealedAt TEXT');
     database.exec('CREATE UNIQUE INDEX IF NOT EXISTS rooms_host_request ON rooms(host, requestId) WHERE requestId IS NOT NULL');
+    const giftColumns = new Set(all('PRAGMA table_info(gifts)').map(({ name }) => name));
+    if (!giftColumns.has('thanksText')) database.exec('ALTER TABLE gifts ADD COLUMN thanksText TEXT');
+    if (!giftColumns.has('thanksPhoto')) database.exec('ALTER TABLE gifts ADD COLUMN thanksPhoto TEXT');
+    if (!giftColumns.has('thanksAt')) database.exec('ALTER TABLE gifts ADD COLUMN thanksAt TEXT');
   });
 
   function player(identity, telegram, name, avatar) {

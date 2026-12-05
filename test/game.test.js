@@ -329,3 +329,122 @@ test('room creation is idempotent per host requestId and public config exposes o
   const otherHostRoom = await request('/rooms', secondHost.token, 'POST', payload);
   assert.notEqual(otherHostRoom.id, created.id);
 });
+
+test('organizer can reveal pairs after draw and recipients can thank their Santa with a gift photo', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'santa-reveal-test-'));
+  const databasePath = join(directory, 'game.sqlite');
+  const server = makeServer({ databasePath, demo: true, token: 'notification-test', botUsername: 'test_bot' });
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port + '/api';
+
+  async function request(path, token, method = 'GET', body, status = 200, locale = 'ru') {
+    const response = await fetch(base + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-Santa-Language': locale, ...(token && { Authorization: 'Bearer ' + token }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const result = await response.json();
+    assert.equal(response.status, status, JSON.stringify(result));
+    return result;
+  }
+
+  const [host, second, third, outsider] = await Promise.all([0, 1, 2, 3].map((demo) =>
+    request('/session', null, 'POST', { demo })));
+  const drawAt = new Date(Date.now() + 86400000).toISOString();
+  const giftAt = new Date(Date.now() + 86400000 * 2).toISOString();
+  const { id } = await request('/rooms', host.token, 'POST', {
+    title: 'Вечер раскрытия', budget: 10000, currency: 'KZT', drawAt, giftAt,
+  });
+  const path = '/rooms/' + id;
+  const { code } = await request(path, host.token);
+  await Promise.all([second, third].map(({ token }) => request('/join', token, 'POST', { code })));
+
+  // Before draw: reveal and thanks are blocked.
+  await request(path + '/reveal', host.token, 'POST', undefined, 409);
+  await request(path + '/reveal', host.token, 'GET', undefined, 409);
+  await request(path + '/thanks', host.token, 'PUT', { text: 'Спасибо!' }, 409);
+
+  await request(path + '/draw', host.token, 'POST');
+
+  // After draw but before reveal: strict anonymity holds even for the organizer.
+  assert.equal((await request(path, host.token)).revealed, false);
+  await request(path + '/reveal', host.token, 'GET', undefined, 409);
+  await request(path + '/reveal', second.token, 'GET', undefined, 409);
+  await request(path + '/thanks', second.token, 'PUT', { text: 'Рано благодарить' }, 409);
+  await request(path + '/reveal', second.token, 'POST', undefined, 403);
+  await request(path + '/reveal', outsider.token, 'POST', undefined, 404);
+  await request(path + '/reveal', outsider.token, 'GET', undefined, 404);
+
+  const gifts = await Promise.all([host, second, third].map(({ token }) => request(path + '/gift', token)));
+
+  // Organizer reveals pairs (idempotent under concurrent requests).
+  const [firstReveal, secondReveal] = await Promise.all([1, 2].map(() => request(path + '/reveal', host.token, 'POST')));
+  assert.equal(firstReveal.ok, true);
+  assert.equal(firstReveal.revealedAt, secondReveal.revealedAt);
+
+  const roomAfterReveal = await request(path, host.token);
+  assert.equal(roomAfterReveal.revealed, true);
+  assert.equal(Object.hasOwn(roomAfterReveal, 'pairs'), false);
+
+  const players = [host, second, third];
+  const hostSanta = players[gifts.findIndex((gift) => gift.recipient.id === host.player.id)];
+  const hostReveal = await request(path + '/reveal', host.token);
+  assert.equal(hostReveal.mySanta.id, hostSanta.player.id);
+  assert.equal(hostReveal.canThank, true);
+  assert.equal(hostReveal.myThanks, null);
+  assert.equal(hostReveal.pairs.length, 3);
+  for (let index = 0; index < players.length; index++) {
+    const pair = hostReveal.pairs.find(({ giver }) => giver.id === players[index].player.id);
+    assert.ok(pair);
+    assert.equal(pair.recipient.id, gifts[index].recipient.id);
+  }
+
+  // Validation and saving a thank-you note with a gift photo.
+  await request(path + '/thanks', host.token, 'PUT', { text: '   ' }, 400);
+  await request(path + '/thanks', host.token, 'PUT', { text: 'Спасибо', photo: 'data:image/svg+xml;base64,PHN2Zz4=' }, 400);
+  await request(path + '/thanks', host.token, 'PUT', { text: 'Огромное спасибо за подарок!', photo });
+
+  const roomWithThanks = await request(path, second.token);
+  assert.ok(roomWithThanks.thanksUpdatedAt);
+
+  const santaReveal = await request(path + '/reveal', hostSanta.token);
+  const myGiftPair = santaReveal.pairs.find(({ giver }) => giver.id === hostSanta.player.id);
+  assert.equal(myGiftPair.thanks.text, 'Огромное спасибо за подарок!');
+  assert.equal(myGiftPair.thanks.photo, photo);
+  assert.equal((await request(path + '/reveal', host.token)).myThanks.text, 'Огромное спасибо за подарок!');
+
+  // Verify reveal and thanks notifications were queued.
+  const db = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    const revealNotices = db.prepare("SELECT player FROM notices WHERE id LIKE 'reveal:%'").all();
+    assert.deepEqual(revealNotices.map(({ player }) => player).sort(), players.map(({ player }) => player.id).sort());
+    const thanksNotices = db.prepare("SELECT player FROM notices WHERE id LIKE 'thanks:%'").all();
+    assert.deepEqual(thanksNotices.map(({ player }) => player), [hostSanta.player.id]);
+  } finally {
+    db.close();
+  }
+
+  // Deleting the recipient's account wipes their thank-you text and gift photo too.
+  await request('/profile', host.token, 'DELETE');
+  const afterDeleteReveal = await request(path + '/reveal', hostSanta.token);
+  const deletedRecipientPair = afterDeleteReveal.pairs.find(({ giver }) => giver.id === hostSanta.player.id);
+  assert.equal(deletedRecipientPair.recipient.deleted, true);
+  assert.equal(deletedRecipientPair.thanks, null);
+
+  // If Santa deleted their account, their recipient cannot send thanks.
+  const hostRecipient = players.find(({ player }) => player.id === gifts[0].recipient.id);
+  const recipientReveal = await request(path + '/reveal', hostRecipient.token);
+  assert.equal(recipientReveal.mySanta.deleted, true);
+  assert.equal(recipientReveal.canThank, false);
+  await request(path + '/thanks', hostRecipient.token, 'PUT', { text: 'Спасибо!' }, 409);
+
+  // Cancelled room refuses reveal.
+  await request(path + '/outcome', second.token, 'PUT', { outcome: 'cancelled' });
+  await request(path + '/reveal', second.token, 'GET', undefined, 409);
+  await request(path + '/reveal', second.token, 'POST', undefined, 409);
+});
