@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
+    "demo": "node server.js --demo",
     "test": "npm run build && node --test",
     "telegram:setup": "node --env-file-if-exists=.env telegram.js",
     "dev": "vite",

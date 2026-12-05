@@ -404,7 +404,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { HOST = '127.0.0.1', PORT = '3000', TELEGRAM_BOT_TOKEN: token, TELEGRAM_BOT_USERNAME: botUsername,
     TELEGRAM_WEBHOOK_SECRET: webhookSecret, PUBLIC_URL: publicUrl, DEMO_MODE, DATABASE_PATH } = process.env;
-  const demo = DEMO_MODE === undefined ? !token : DEMO_MODE === '1';
+  const demo = DEMO_MODE === '1' || process.argv.includes('--demo');
   if (demo && (HOST !== '127.0.0.1' || token)) throw new Error('Демо-режим предназначен для локального запуска без токена.');
   if (!demo && (!token || !/^[a-zA-Z0-9_]+$/.test(botUsername ?? '') || !/^[a-zA-Z0-9_-]{16,256}$/.test(webhookSecret ?? ''))) {
     throw new Error('Укажите токен, username бота без @ и webhook secret длиной от 16 символов.');
