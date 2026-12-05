@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRequestId } from '../game-state';
 import { useText } from '../locale';
+import { isNativeApp, shareInviteLink } from '../native';
 import type { TelegramWebApp } from '../telegram-webapp';
 import type { Currency, Exclusion, GameDetails, Room } from '../types';
 import { Icon } from './Icon';
@@ -311,8 +312,9 @@ export function InviteDialog({ code, url, title, telegram, onNotice }: {
   const { t } = useText();
   const link = useRef<HTMLInputElement>(null);
   const canShareTelegram = url.startsWith('https://');
-  const shareUrl = 'https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' +
-    encodeURIComponent(t('Присоединяйся к нашей игре в Тайного Санту «{title}»!', { title }));
+  const inviteText = t('Присоединяйся к нашей игре в Тайного Санту «{title}»!', { title });
+  const shareUrl = 'https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' + encodeURIComponent(inviteText);
+  const native = isNativeApp();
   async function copy() {
     try {
       if (navigator.clipboard) {
@@ -327,7 +329,11 @@ export function InviteDialog({ code, url, title, telegram, onNotice }: {
     link.current?.select();
     onNotice(document.execCommand('copy') ? 'Ссылка скопирована' : 'Скопируйте выделенную ссылку из поля.');
   }
-  function share() {
+  async function share() {
+    if (native) {
+      await shareInviteLink(title, inviteText, url).catch(() => {});
+      return;
+    }
     if (telegram?.openTelegramLink) telegram.openTelegramLink(shareUrl);
     else window.open(shareUrl, '_blank', 'noopener,noreferrer');
   }
@@ -336,10 +342,10 @@ export function InviteDialog({ code, url, title, telegram, onNotice }: {
     <label>{t('Код приглашения')}<input value={code} readOnly /></label>
     <label>{t('Ссылка')}<input value={url} ref={link} readOnly /></label>
     <div className="invite-actions">
-      {canShareTelegram && <Button tone="primary" data-action="share-telegram" onClick={share}>
-        <Icon name="share" />{t('Поделиться в Telegram')}
+      {(native || canShareTelegram) && <Button tone="primary" data-action="share-telegram" onClick={() => void share()}>
+        <Icon name="share" />{t(native ? 'Поделиться ссылкой' : 'Поделиться в Telegram')}
       </Button>}
-      <Button tone={canShareTelegram ? 'outline' : 'primary'} data-action="copy" onClick={() => void copy()}>
+      <Button tone={(native || canShareTelegram) ? 'outline' : 'primary'} data-action="copy" onClick={() => void copy()}>
         {t('Скопировать ссылку')}
       </Button>
     </div>

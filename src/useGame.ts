@@ -1,12 +1,14 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { normalizeLanguage, translate, type Language } from '../shared/i18n.ts';
-import { ApiError, request } from './api';
+import { API_ORIGIN, ApiError, apiUrl, request } from './api';
 import { chatSeenStorageKey, reconcileOpenedGift, toGameListItem, unreadChatSides, upsertRoomSummary } from './game-state';
+import { closeAuthBrowser, isNativeApp, listenAppUrlOpen, listenHardwareBack, openExternalAuth, triggerNativeHaptic } from './native';
 import { loadTelegram, triggerHaptic, type TelegramWebApp } from './telegram-webapp';
 import type { Chat, Config, Exclusion, GameDetails, GameListItem, GameModal, GameOutcome, Gift, GiftStatus, Profile, ProfileChanges, RevealData, Room, Side, View, Wishlist } from './types';
 
 const languageKey = 'santa.language';
 const sessionKey = 'santa.session';
+const persistedSessionKey = 'santa.session.persist';
 const sessionContextKey = 'santa.session.context';
 const roomKey = 'santa.room';
 const chatWindow = 100;
@@ -45,6 +47,18 @@ async function telegramSessionContext(initData: string | undefined) {
 function forgetSession() {
   sessionStorage.removeItem(sessionKey);
   sessionStorage.removeItem(sessionContextKey);
+  localStorage.removeItem(persistedSessionKey);
+}
+
+function saveSessionToken(token: string, telegramContext: string | null) {
+  sessionStorage.setItem(sessionKey, token);
+  if (telegramContext) {
+    sessionStorage.setItem(sessionContextKey, telegramContext);
+    localStorage.removeItem(persistedSessionKey);
+  } else {
+    sessionStorage.removeItem(sessionContextKey);
+    localStorage.setItem(persistedSessionKey, token);
+  }
 }
 
 interface GameState {
@@ -71,7 +85,8 @@ interface GameState {
 
 function initialState(): GameState {
   return {
-    token: sessionStorage.getItem(sessionKey), language: normalizeLanguage(localStorage.getItem(languageKey)),
+    token: sessionStorage.getItem(sessionKey) ?? localStorage.getItem(persistedSessionKey),
+    language: normalizeLanguage(localStorage.getItem(languageKey)),
     config: null, notifications: false, me: null, rooms: [], room: null, view: 'rooms', viewLoading: false,
     gift: null, reveal: false, revealData: null, side: 'giving', chat: null, modal: null, modalError: '', loading: true, failure: '',
   };
@@ -237,17 +252,29 @@ export function useGame() {
     });
   }
 
-  async function startSession(data: { demo: number } | { initData: string }, context: string | null = null) {
+  function haptic(kind: 'light' | 'medium' | 'success') {
+    triggerHaptic(currentState.current.telegram, kind);
+    triggerNativeHaptic(kind);
+  }
+
+  async function startSession(data: { demo: number } | { initData: string } | { authCode: string }, context: string | null = null) {
     const locale = localStorage.getItem(languageKey) || undefined;
     const { token } = await api<{ token: string }>('/session', 'POST', { ...data, locale });
-    sessionStorage.setItem(sessionKey, token);
-    if (context) sessionStorage.setItem(sessionContextKey, context);
-    else sessionStorage.removeItem(sessionContextKey);
-    update({ token });
+    saveSessionToken(token, context);
+    update({ token, failure: '' });
+    await initializePlayer();
+  }
+
+  async function startEmailAuth(endpoint: '/auth/register' | '/auth/login', payload: { name?: string; email: string; password: string }) {
+    const locale = localStorage.getItem(languageKey) || undefined;
+    const { token } = await api<{ token: string }>(endpoint, 'POST', { ...payload, locale });
+    saveSessionToken(token, null);
+    update({ token, failure: '' });
     await initializePlayer();
   }
 
   async function initializeTelegram() {
+    if (isNativeApp()) return;
     const telegram = await loadTelegram(text);
     telegram?.ready();
     telegram?.expand();
@@ -271,18 +298,71 @@ export function useGame() {
     }
   }
 
+  const handleDeepLink = useEffectEvent(async (rawUrl: string) => {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return;
+    }
+    const authCode = parsed.searchParams.get('authCode');
+    const authError = parsed.searchParams.get('authError');
+    const invite = parsed.searchParams.get('invite') || (parsed.pathname.startsWith('/invite/') ? parsed.pathname.slice(8) : '');
+    if (authCode || authError) {
+      await closeAuthBrowser();
+    }
+    if (authError) {
+      announce(authError === 'cancelled' ? 'Вход через Google отменён' : 'Не удалось войти через Google. Попробуйте ещё раз.');
+      return;
+    }
+    if (authCode) {
+      await runAction(async () => {
+        await startSession({ authCode }, null);
+        if (invite) showModal({ kind: 'join', code: invite });
+      });
+      return;
+    }
+    if (invite && currentState.current.me) {
+      showModal({ kind: 'join', code: invite });
+    }
+  });
+
   const boot = useEffectEvent(async () => {
     try {
       const config = await api<Config>('/config');
       update({ config });
-      if (config.telegram) await initializeTelegram();
+      if (config.telegram && !isNativeApp()) await initializeTelegram();
       const initData = currentState.current.telegram?.initData;
-      const context = config.telegram ? await telegramSessionContext(initData) : null;
-      // A WebView session may survive a change of Telegram account.
-      if (config.telegram && (!context || sessionStorage.getItem(sessionContextKey) !== context)) {
+      const context = initData ? await telegramSessionContext(initData) : null;
+      const savedTelegramContext = sessionStorage.getItem(sessionContextKey);
+      // A Telegram WebView session may survive a change of Telegram account.
+      if (initData) {
+        if (!context || savedTelegramContext !== context) {
+          forgetSession();
+          update({ token: null });
+        }
+      } else if (savedTelegramContext) {
         forgetSession();
         update({ token: null });
       }
+
+      const query = new URLSearchParams(location.search);
+      const authCode = query.get('authCode');
+      const authError = query.get('authError');
+      if (authCode || authError) {
+        const cleanUrl = new URL(location.href);
+        cleanUrl.searchParams.delete('authCode');
+        cleanUrl.searchParams.delete('authError');
+        history.replaceState(null, '', cleanUrl);
+      }
+      if (authError) {
+        announce(authError === 'cancelled' ? 'Вход через Google отменён' : 'Не удалось войти через Google. Попробуйте ещё раз.');
+      }
+      if (authCode) {
+        await startSession({ authCode }, null);
+        return;
+      }
+
       if (currentState.current.token && await restoreSession()) return;
 
       if (initData) await startSession({ initData }, context);
@@ -295,7 +375,9 @@ export function useGame() {
 
   useEffect(() => {
     void boot();
+    const stopLinks = listenAppUrlOpen((url) => void handleDeepLink(url));
     return () => {
+      stopLinks();
       cancelNavigation();
       window.clearTimeout(toastTimer.current);
     };
@@ -489,6 +571,30 @@ export function useGame() {
     else if (currentState.current.view === 'settings') void visit('profile');
   });
 
+  const handleHardwareBack = useEffectEvent(() => {
+    if (actionInProgress.current) return true;
+    const { modal, view } = currentState.current;
+    if (modal) {
+      closeModal();
+      return true;
+    }
+    if (view === 'settings') {
+      void visit('profile');
+      return true;
+    }
+    if (view === 'gift' || view === 'chat') {
+      void visit('room');
+      return true;
+    }
+    if (view === 'room') {
+      void visit('rooms');
+      return true;
+    }
+    return false;
+  });
+
+  useEffect(() => listenHardwareBack(() => handleHardwareBack()), []);
+
   useEffect(() => {
     const back = state.telegram?.BackButton;
     if (!back) return;
@@ -514,17 +620,40 @@ export function useGame() {
     side: (side: Side) => visit('chat', side),
     room: (id: string) => currentState.current.room?.id === id ? visit('room') : runAction(() => selectRoom(id)),
     demo: (demo: number) => runAction(() => startSession({ demo })),
+    register: (name: string, email: string, password: string) => runAction(() => startEmailAuth('/auth/register', { name, email, password })),
+    login: (email: string, password: string) => runAction(() => startEmailAuth('/auth/login', { email, password })),
+    googleSignIn: () => {
+      const invite = new URLSearchParams(location.search).get('invite') ?? '';
+      const params = new URLSearchParams({ platform: isNativeApp() ? 'app' : 'web' });
+      if (invite) params.set('invite', invite);
+      void openExternalAuth(apiUrl('/auth/google/start?' + params.toString()));
+    },
+    logout: () => runAction(async () => {
+      try {
+        await api('/auth/logout', 'POST');
+      } catch {
+        // Always clear local session even if the server token already expired.
+      }
+      cancelNavigation();
+      forgetSession();
+      sessionStorage.removeItem(roomKey);
+      openedEnvelopes.current.clear();
+      pendingCreatedRoom.current = null;
+      update({ token: null, me: null, rooms: [], room: null, gift: null, chat: null, view: 'rooms', reveal: false, revealData: null, modal: null, modalError: '' });
+      announce('Вы вышли из аккаунта');
+    }),
     language: (locale: Language) => runAction(async () => {
       if (localStorage.getItem(languageKey) === locale) return;
       if (currentState.current.me) await api('/profile/language', 'PUT', { locale });
       localStorage.setItem(languageKey, locale);
       setToast('');
-      triggerHaptic(currentState.current.telegram, 'light');
+      haptic('light');
       update({ language: locale });
     }),
     invite() {
       const room = requireRoom();
-      showModal({ kind: 'invite', code: room.code, url: new URL(room.invite, location.origin).href, title: room.title });
+      const baseOrigin = API_ORIGIN || location.origin;
+      showModal({ kind: 'invite', code: room.code, url: new URL(room.invite, baseOrigin).href, title: room.title });
     },
     join: (code: string) => runAction(async () => {
       const { id } = await api<{ id: string }>('/join', 'POST', { code });
@@ -565,7 +694,7 @@ export function useGame() {
       }
       pendingCreatedRoom.current = null;
       closeModal();
-      triggerHaptic(currentState.current.telegram, 'light');
+      haptic('light');
       announce('Игра создана');
     }),
     editRoom: (details: GameDetails) => runAction(async () => {
@@ -577,7 +706,7 @@ export function useGame() {
         rooms: upsertRoomSummary(currentState.current.rooms, toGameListItem(updatedRoom)),
       });
       closeModal();
-      triggerHaptic(currentState.current.telegram, 'light');
+      haptic('light');
       announce('Изменения сохранены');
     }),
     draw: () => runAction(async () => {
@@ -585,14 +714,14 @@ export function useGame() {
       await api(roomPath(id) + '/draw', 'POST');
       closeModal();
       await navigate('gift');
-      triggerHaptic(currentState.current.telegram, 'success');
+      haptic('success');
     }),
     revealPairs: () => runAction(async () => {
       const { id } = requireRoom();
       await api(roomPath(id) + '/reveal', 'POST');
       closeModal();
       await navigate('gift');
-      triggerHaptic(currentState.current.telegram, 'success');
+      haptic('success');
       announce('Пары раскрыты');
     }),
     saveThanks: (payload: { text: string; photo?: string }) => runAction(async () => {
@@ -608,7 +737,7 @@ export function useGame() {
         revealData,
       });
       closeModal();
-      triggerHaptic(currentState.current.telegram, 'success');
+      haptic('success');
       announce('Благодарность отправлена');
     }),
     finish: (outcome: GameOutcome) => runAction(async () => {
@@ -637,20 +766,20 @@ export function useGame() {
       const { id } = requireRoom();
       const gift = await api<Gift>(roomPath(id) + '/gift');
       openedEnvelopes.current.add(id);
-      triggerHaptic(currentState.current.telegram, 'medium');
+      haptic('medium');
       update({ gift, reveal: true });
     }),
     status: (status: GiftStatus) => runAction(async () => {
       const { id } = requireRoom();
       await api(roomPath(id) + '/status', 'PUT', { status });
       await navigate('gift');
-      triggerHaptic(currentState.current.telegram, 'success');
+      haptic('success');
       announce(status === 'bought' ? 'Покупка отмечена' : 'Получение отмечено');
     }),
     send: (value: string) => runAction(async () => {
       const { id } = requireRoom();
       await api(chatPath(id, currentState.current.side), 'POST', { text: value });
-      triggerHaptic(currentState.current.telegram, 'light');
+      haptic('light');
       await refreshChat({ afterSend: true }).catch(() => {});
     }),
     readWishlist: () => runAction(async () => {
@@ -707,7 +836,7 @@ export function useGame() {
       await api('/profile/notifications', 'PUT', { enabled });
       const me = currentState.current.me;
       if (me) update({ me: { ...me, notificationsEnabled: enabled } });
-      triggerHaptic(currentState.current.telegram, 'light');
+      haptic('light');
       announce(enabled ? 'Уведомления включены' : 'Уведомления выключены');
     }),
   };

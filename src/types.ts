@@ -33,6 +33,8 @@ export type ProfileChanges = Pick<Player, 'name' | 'avatar'>;
 export interface Config {
   demo: boolean;
   telegram: boolean;
+  google?: boolean;
+  emailAuth?: boolean;
   botUsername?: string;
   demoPlayers: Pick<Player, 'name' | 'avatar'>[];
 }

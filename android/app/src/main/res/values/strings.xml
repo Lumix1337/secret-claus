@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Secret Claus</string>
+    <string name="title_activity_main">Secret Claus</string>
+    <string name="package_name">app.secretclaus.santa</string>
+    <string name="custom_url_scheme">app.secretclaus.santa</string>
+</resources>
