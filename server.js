@@ -20,7 +20,7 @@ function demand(condition, status, message) {
 }
 
 function field(value, max) {
-  return typeof value === 'string' ? value.replaceAll('\0', '').trim().slice(0, max) : '';
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
 }
 
 function calendarDay(value) {
@@ -72,9 +72,9 @@ async function readJson(request, limit = 32768) {
   demand(false, 400, 'Не удалось прочитать данные.');
 }
 
-export function makeServer({ databasePath = ':memory:', databaseUrl, databaseCaFile, demo = false, token, botUsername, webhookSecret, publicUrl } = {}) {
-  const store = openStore({ path: databasePath, databaseUrl, caFile: databaseCaFile, demo });
-  const { get, all, run, transaction, queue, position } = store;
+export function makeServer({ databasePath = ':memory:', demo = false, token, botUsername, webhookSecret, publicUrl } = {}) {
+  const store = openStore(databasePath, demo);
+  const { get, all, run, transaction, queue } = store;
   const inviteLink = (code) => token ? 'https://t.me/' + botUsername + '?start=i_' + code : '/?invite=' + code;
   function miniAppButton(text, parameters = {}) {
     const url = new URL(publicUrl);
@@ -82,8 +82,8 @@ export function makeServer({ databasePath = ':memory:', databaseUrl, databaseCaF
     return { inline_keyboard: [[{ text, web_app: { url: url.href } }]] };
   }
 
-  async function roomFor(id, me) {
-    const room = await get('SELECT rooms.* FROM rooms JOIN members ON rooms.id = members.room WHERE rooms.id = ? AND members.player = ?', id, me.id);
+  function roomFor(id, me) {
+    const room = get('SELECT rooms.* FROM rooms JOIN members ON rooms.id = members.room WHERE rooms.id = ? AND members.player = ?', id, me.id);
     demand(room, 404, 'Игра не найдена.');
     return room;
   }
@@ -92,99 +92,97 @@ export function makeServer({ databasePath = ':memory:', databaseUrl, databaseCaF
     demand(!room.outcome, 409, 'Игра уже закрыта.');
   }
 
-  async function roomView(room, me, includeWishlist) {
-    const roster = await all(`SELECT players.id, players.name, players.avatar, players.deleted, members.wishlist IS NOT NULL AS ready
+  function roomView(room, me, includeWishlist) {
+    const roster = all(`SELECT players.id, players.name, players.avatar, players.deleted, members.wishlist IS NOT NULL AS ready
       FROM members JOIN players ON players.id = members.player
-      WHERE members.room = ? ORDER BY members.${position}`, room.id);
+      WHERE members.room = ? ORDER BY members.rowid`, room.id);
     const host = room.host === me.id;
     const { id, code, title, budget, currency, drawAt, giftAt, drawDay, giftDay, drawn, outcome } = room;
     return {
       id, title, budget, currency, drawAt, giftAt, drawDay, giftDay, drawn: Boolean(drawn), outcome, host, hostId: room.host,
       code, invite: inviteLink(code),
       participants: roster.map((player) => ({ ...displayPlayer(player), ready: Boolean(player.ready) })),
-      exclusions: host ? await all('SELECT first, second FROM exclusions WHERE room = ? ORDER BY first, second', id) : [],
-      progress: host && drawn ? await get('SELECT COUNT(*) AS total, SUM(bought) AS bought, SUM(received) AS received FROM gifts WHERE room = ?', id) : null,
-      ...(includeWishlist ? { wishlist: await ownWishlist(id, me) } : {}),
+      exclusions: host ? all('SELECT first, second FROM exclusions WHERE room = ? ORDER BY first, second', id) : [],
+      progress: host && drawn ? get('SELECT COUNT(*) AS total, SUM(bought) AS bought, SUM(received) AS received FROM gifts WHERE room = ?', id) : null,
+      ...(includeWishlist ? { wishlist: ownWishlist(id, me) } : {}),
     };
   }
 
-  async function ownWishlist(id, me) {
-    const { wishlist } = await get(`SELECT COALESCE(members.wishlist, players.defaults) AS wishlist
+  function ownWishlist(id, me) {
+    const { wishlist } = get(`SELECT COALESCE(members.wishlist, players.defaults) AS wishlist
       FROM members JOIN players ON players.id = members.player WHERE members.room = ? AND members.player = ?`, id, me.id);
     return JSON.parse(wishlist);
   }
 
-  async function giftFor(room, me, side) {
+  function giftFor(room, me, side) {
     const gift = side === 'giving'
-      ? await get('SELECT * FROM gifts WHERE room = ? AND giver = ?', room.id, me.id)
-      : await get('SELECT * FROM gifts WHERE room = ? AND recipient = ?', room.id, me.id);
+      ? get('SELECT * FROM gifts WHERE room = ? AND giver = ?', room.id, me.id)
+      : get('SELECT * FROM gifts WHERE room = ? AND recipient = ?', room.id, me.id);
     demand(gift, 409, 'Жеребьёвка ещё не прошла.');
     return gift;
   }
 
   async function createSession(request) {
     const body = await readJson(request);
-    return transaction(async () => {
-      let me;
-      let initialLocale;
-      if (demo && Number.isInteger(body.demo) && demoPlayers[body.demo]) {
-        const sample = demoPlayers[body.demo];
-        me = await store.player('demo:' + body.demo, null, sample.name, sample.avatar);
-      } else if (token) {
-        const user = verifyTelegram(body.initData, token);
-        demand(user, 401, 'Откройте игру внутри Telegram, чтобы войти.');
-        me = await store.player('tg:' + user.id, String(user.id), field(user.first_name, 40) || 'Санта', demoPlayers[0].avatar);
-        initialLocale = normalizeLanguage(user.language_code);
-      }
-      demand(me, 401, 'Выберите профиль для входа.');
-      const locale = body.locale ? normalizeLanguage(body.locale) : me.locale ?? initialLocale;
-      if (locale && locale !== me.locale) await run('UPDATE players SET locale = ? WHERE id = ?', locale, me.id);
-      return { token: await store.session(me.id), player: displayPlayer(me) };
-    });
+    let me;
+    let initialLocale;
+    if (demo && Number.isInteger(body.demo) && demoPlayers[body.demo]) {
+      const sample = demoPlayers[body.demo];
+      me = store.player('demo:' + body.demo, null, sample.name, sample.avatar);
+    } else if (token) {
+      const user = verifyTelegram(body.initData, token);
+      demand(user, 401, 'Откройте игру внутри Telegram, чтобы войти.');
+      me = store.player('tg:' + user.id, String(user.id), field(user.first_name, 40) || 'Санта', demoPlayers[0].avatar);
+      initialLocale = normalizeLanguage(user.language_code);
+    }
+    demand(me, 401, 'Выберите профиль для входа.');
+    const locale = body.locale ? normalizeLanguage(body.locale) : me.locale ?? initialLocale;
+    if (locale && locale !== me.locale) run('UPDATE players SET locale = ? WHERE id = ?', locale, me.id);
+    return { token: store.session(me.id), player: displayPlayer(me) };
   }
 
-  async function profileApi(request, path, me, { write, writeJson }) {
+  function profileApi(request, path, me, { write, writeJson }) {
     const { method } = request;
-    if (path === '/api/profile/language' && method === 'PUT') return writeJson(async ({ locale }) => {
+    if (path === '/api/profile/language' && method === 'PUT') return writeJson(({ locale }) => {
       demand(['ru', 'kk', 'en'].includes(locale), 400, 'Выберите поддерживаемый язык.');
-      await run('UPDATE players SET locale = ? WHERE id = ?', locale, me.id);
+      run('UPDATE players SET locale = ? WHERE id = ?', locale, me.id);
       return { ok: true };
     });
-    if (path === '/api/profile/wishlist' && method === 'PUT') return writeJson(async (body) => {
-      await run('UPDATE players SET defaults = ? WHERE id = ?', JSON.stringify(cleanWishlist(body)), me.id);
+    if (path === '/api/profile/wishlist' && method === 'PUT') return writeJson((body) => {
+      run('UPDATE players SET defaults = ? WHERE id = ?', JSON.stringify(cleanWishlist(body)), me.id);
       return { ok: true };
     }, WISHLIST_LIMIT);
     if (path === '/api/profile') {
       if (method === 'GET') {
         const profile = { ...displayPlayer(me), locale: me.locale };
         if (new URL(request.url, 'http://local').searchParams.get('summary') === '1') return profile;
-        return { ...profile, wishlist: JSON.parse((await get('SELECT defaults FROM players WHERE id = ?', me.id)).defaults) };
+        return { ...profile, wishlist: JSON.parse(get('SELECT defaults FROM players WHERE id = ?', me.id).defaults) };
       }
-      if (method === 'PUT' || method === 'PATCH') return writeJson(async (body) => {
+      if (method === 'PUT' || method === 'PATCH') return writeJson((body) => {
         const name = field(body.name, 40);
         const { hero, color, accessory } = body.avatar ?? {};
         const validAvatar = Object.entries({ hero, color, accessory }).every(([group, value]) =>
           typeof value === 'string' && Object.hasOwn(characterChoices[group], value));
         demand(name && validAvatar, 400, 'Укажите имя и настройки персонажа.');
         const avatar = JSON.stringify({ hero, color, accessory });
-        if (method === 'PATCH') await run('UPDATE players SET name = ?, avatar = ? WHERE id = ?', name, avatar, me.id);
-        else await run('UPDATE players SET name = ?, avatar = ?, defaults = ? WHERE id = ?', name, avatar,
+        if (method === 'PATCH') run('UPDATE players SET name = ?, avatar = ? WHERE id = ?', name, avatar, me.id);
+        else run('UPDATE players SET name = ?, avatar = ?, defaults = ? WHERE id = ?', name, avatar,
           JSON.stringify(cleanWishlist(body.wishlist)), me.id);
         return { ok: true };
       }, method === 'PUT' ? WISHLIST_LIMIT : undefined);
-      if (method === 'DELETE') return write(async () => {
-        await run('DELETE FROM sessions WHERE player = ?', me.id);
-        await run('DELETE FROM notices WHERE player = ?', me.id);
-        await run(`DELETE FROM messages WHERE EXISTS (
+      if (method === 'DELETE') return write(() => {
+        run('DELETE FROM sessions WHERE player = ?', me.id);
+        run('DELETE FROM notices WHERE player = ?', me.id);
+        run(`DELETE FROM messages WHERE EXISTS (
           SELECT 1 FROM gifts WHERE gifts.room = messages.room AND gifts.giver = messages.giver
           AND (gifts.giver = ? OR gifts.recipient = ?))`, me.id, me.id);
-        await run('DELETE FROM members WHERE player = ? AND room IN (SELECT id FROM rooms WHERE drawn = 0 AND outcome IS NULL)', me.id);
-        await run('UPDATE members SET wishlist = NULL WHERE player = ?', me.id);
-        await run(`UPDATE rooms SET host = COALESCE((
+        run('DELETE FROM members WHERE player = ? AND room IN (SELECT id FROM rooms WHERE drawn = 0 AND outcome IS NULL)', me.id);
+        run('UPDATE members SET wishlist = NULL WHERE player = ?', me.id);
+        run(`UPDATE rooms SET host = COALESCE((
           SELECT members.player FROM members JOIN players ON players.id = members.player
           WHERE members.room = rooms.id AND players.deleted = 0 AND players.id != ?
-          ORDER BY members.${position} LIMIT 1), host) WHERE host = ?`, me.id, me.id);
-        await run("UPDATE players SET name = 'Игрок удалён', avatar = ?, defaults = '{}', telegram = NULL, identity = NULL, locale = NULL, deleted = 1 WHERE id = ?",
+          ORDER BY members.rowid LIMIT 1), host) WHERE host = ?`, me.id, me.id);
+        run("UPDATE players SET name = 'Игрок удалён', avatar = ?, defaults = '{}', telegram = NULL, identity = NULL, locale = NULL, deleted = 1 WHERE id = ?",
           JSON.stringify({ hero: 'bear', color: 'lavender', accessory: 'none' }), me.id);
         return { ok: true };
       });
@@ -192,22 +190,22 @@ export function makeServer({ databasePath = ':memory:', databaseUrl, databaseCaF
     demand(false, 404, 'Страница не найдена.');
   }
 
-  async function roomChat(request, id, me, writeJson) {
+  function roomChat(request, id, me, writeJson) {
     const { method } = request;
-    const room = await roomFor(id, me);
+    const room = roomFor(id, me);
     const params = new URL(request.url, 'http://local').searchParams;
     const side = params.get('side');
     demand(['giving', 'receiving'].includes(side), 400, 'Выберите диалог.');
-    const gift = await giftFor(room, me, side);
+    const gift = giftFor(room, me, side);
     const other = side === 'giving' ? gift.recipient : gift.giver;
     if (method === 'GET') {
       const sync = params.get('sync') === '1';
       const after = sync ? Number(params.get('after') ?? 0) : 0;
       demand(Number.isSafeInteger(after) && after >= 0, 400, 'Выберите диалог.');
-      const counterpartDeleted = sync && (await get('SELECT deleted FROM players WHERE id = ?', other)).deleted;
+      const counterpartDeleted = sync && get('SELECT deleted FROM players WHERE id = ?', other).deleted;
       const canSend = !room.outcome && !counterpartDeleted;
-      const messages = counterpartDeleted ? [] : (await all(`SELECT id, side, text, "sentAt" FROM messages
-        WHERE room = ? AND giver = ? AND id > ? ORDER BY id DESC LIMIT 100`, id, gift.giver, after))
+      const messages = counterpartDeleted ? [] : all(`SELECT id, side, text, sentAt FROM messages
+        WHERE room = ? AND giver = ? AND id > ? ORDER BY id DESC LIMIT 100`, id, gift.giver, after)
         .reverse().map((message) => ({ id: message.id, mine: message.side === side, text: message.text, sentAt: message.sentAt }));
       if (!sync) return messages;
       return { canSend, messages,
@@ -215,96 +213,96 @@ export function makeServer({ databasePath = ':memory:', databaseUrl, databaseCaF
         ...(counterpartDeleted ? { counterpartDeleted: true } : {}),
       };
     }
-    return writeJson(async (body) => {
-      demandOpen(await roomFor(id, me));
+    return writeJson((body) => {
+      demandOpen(roomFor(id, me));
       const text = field(body.text, 1500);
       demand(text, 400, 'Введите сообщение.');
-      demand(!(await get('SELECT deleted FROM players WHERE id = ?', other)).deleted, 409, 'Участник удалил свой профиль.');
-      await run('INSERT INTO messages(room, giver, side, text, "sentAt") VALUES(?,?,?,?,?)',
+      demand(!get('SELECT deleted FROM players WHERE id = ?', other).deleted, 409, 'Участник удалил свой профиль.');
+      run('INSERT INTO messages(room, giver, side, text, sentAt) VALUES(?,?,?,?,?)',
         id, gift.giver, side, text, new Date().toISOString());
-      if (token) await queue('chat:' + randomUUID(), id, other, 'У вас новое сообщение в Тайном Санте.');
+      if (token) queue('chat:' + randomUUID(), id, other, 'У вас новое сообщение в Тайном Санте.');
       return { ok: true };
     });
   }
 
-  async function roomApi(request, id, action, me, { write, writeJson }) {
+  function roomApi(request, id, action, me, { write, writeJson }) {
     const { method } = request;
     if (!action && method === 'GET') {
       const summary = new URL(request.url, 'http://local').searchParams.get('summary') === '1';
-      return await roomView(await roomFor(id, me), me, !summary);
+      return roomView(roomFor(id, me), me, !summary);
     }
-    if (action === 'outcome' && method === 'PUT') return writeJson(async ({ outcome }) => {
-      const room = await roomFor(id, me);
+    if (action === 'outcome' && method === 'PUT') return writeJson(({ outcome }) => {
+      const room = roomFor(id, me);
       demand(room.host === me.id, 403, 'Это действие доступно организатору.');
       demand(['completed', 'cancelled'].includes(outcome), 400, 'Выберите итог игры.');
       if (room.outcome === outcome) return { ok: true };
       demandOpen(room);
       demand(outcome !== 'completed' || room.drawn, 409, 'Сначала проведите жеребьёвку.');
-      await run('UPDATE rooms SET outcome = ? WHERE id = ?', outcome, id);
-      await run("DELETE FROM notices WHERE room = ? AND done = 0 AND (id LIKE 'gift:%' OR id LIKE 'draw:%')", id);
+      run('UPDATE rooms SET outcome = ? WHERE id = ?', outcome, id);
+      run("DELETE FROM notices WHERE room = ? AND done = 0 AND (id LIKE 'gift:%' OR id LIKE 'draw:%')", id);
       return { ok: true };
     });
     if (action === 'wishlist' && method === 'GET') {
-      await roomFor(id, me);
+      roomFor(id, me);
       return ownWishlist(id, me);
     }
-    if (action === 'wishlist' && method === 'PUT') return writeJson(async (body) => {
-      demandOpen(await roomFor(id, me));
+    if (action === 'wishlist' && method === 'PUT') return writeJson((body) => {
+      demandOpen(roomFor(id, me));
       const wishlist = cleanWishlist(body);
-      await run('UPDATE members SET wishlist = ? WHERE room = ? AND player = ?', JSON.stringify(wishlist), id, me.id);
+      run('UPDATE members SET wishlist = ? WHERE room = ? AND player = ?', JSON.stringify(wishlist), id, me.id);
       return { ok: true };
     }, WISHLIST_LIMIT);
-    if (action === 'exclusions' && ['PUT', 'DELETE'].includes(method)) return writeJson(async ({ first, second }) => {
-      const room = await roomFor(id, me);
+    if (action === 'exclusions' && ['PUT', 'DELETE'].includes(method)) return writeJson(({ first, second }) => {
+      const room = roomFor(id, me);
       demand(room.host === me.id, 403, 'Это действие доступно организатору.');
       demandOpen(room);
       demand(!room.drawn, 409, 'Жеребьёвка уже прошла.');
       demand(typeof first === 'string' && typeof second === 'string' && first !== second, 400, 'Выберите двух разных игроков.');
       const [one, another] = [first, second].sort();
-      demand((await get('SELECT COUNT(*) AS count FROM members WHERE room = ? AND player IN (?,?)', id, one, another)).count === 2,
+      demand(get('SELECT COUNT(*) AS count FROM members WHERE room = ? AND player IN (?,?)', id, one, another).count === 2,
         400, 'Оба игрока должны быть в комнате.');
-      if (method === 'DELETE') await run('DELETE FROM exclusions WHERE room = ? AND first = ? AND second = ?', id, one, another);
-      else await run('INSERT INTO exclusions(room, first, second) VALUES(?,?,?) ON CONFLICT(room, first, second) DO NOTHING', id, one, another);
+      if (method === 'DELETE') run('DELETE FROM exclusions WHERE room = ? AND first = ? AND second = ?', id, one, another);
+      else run('INSERT OR IGNORE INTO exclusions VALUES(?,?,?)', id, one, another);
       return { ok: true };
     });
-    if (action === 'draw' && method === 'POST') return write(async () => {
-      const room = await roomFor(id, me);
+    if (action === 'draw' && method === 'POST') return write(() => {
+      const room = roomFor(id, me);
       demand(room.host === me.id, 403, 'Жеребьёвку запускает организатор.');
       demandOpen(room);
       if (room.drawn) return { ok: true };
-      const players = (await all('SELECT player FROM members WHERE room = ?', id)).map(({ player }) => player);
+      const players = all('SELECT player FROM members WHERE room = ?', id).map(({ player }) => player);
       demand(players.length >= 3, 409, 'Для жеребьёвки нужны хотя бы три игрока.');
-      const exclusions = (await all('SELECT first, second FROM exclusions WHERE room = ?', id)).map(({ first, second }) => [first, second]);
+      const exclusions = all('SELECT first, second FROM exclusions WHERE room = ?', id).map(({ first, second }) => [first, second]);
       const pairs = drawNames(players, exclusions);
       demand(pairs, 409, 'С этими исключениями распределить подарки не получается. Измените исключения или пригласите ещё игрока.');
       for (const [giver, recipient] of pairs) {
-        await run('INSERT INTO gifts(room, giver, recipient) VALUES(?,?,?)', id, giver, recipient);
+        run('INSERT INTO gifts(room, giver, recipient) VALUES(?,?,?)', id, giver, recipient);
         if (token) {
-          await queue('draw:' + id + ':' + giver, id, giver, 'Жеребьёвка прошла. Откройте свой конверт!');
-          await queue('gift:' + id + ':' + giver, id, giver, 'Приближается вручение подарков!', Math.max(Date.now(), +new Date(room.giftAt) - DAY));
+          queue('draw:' + id + ':' + giver, id, giver, 'Жеребьёвка прошла. Откройте свой конверт!');
+          queue('gift:' + id + ':' + giver, id, giver, 'Приближается вручение подарков!', Math.max(Date.now(), +new Date(room.giftAt) - DAY));
         }
       }
-      await run('UPDATE rooms SET drawn = 1 WHERE id = ?', id);
+      run('UPDATE rooms SET drawn = 1 WHERE id = ?', id);
       return { ok: true };
     });
     if (action === 'gift' && method === 'GET') {
-      const room = await roomFor(id, me);
+      const room = roomFor(id, me);
       demand(room.outcome !== 'cancelled', 409, 'Игра отменена');
-      const outgoing = await giftFor(room, me, 'giving');
-      const incoming = await giftFor(room, me, 'receiving');
-      const recipient = await get('SELECT * FROM players WHERE id = ?', outgoing.recipient);
-      const { wishlist } = await get('SELECT wishlist FROM members WHERE room = ? AND player = ?', id, recipient.id);
-      const giver = await get('SELECT deleted FROM players WHERE id = ?', incoming.giver);
+      const outgoing = giftFor(room, me, 'giving');
+      const incoming = giftFor(room, me, 'receiving');
+      const recipient = get('SELECT * FROM players WHERE id = ?', outgoing.recipient);
+      const { wishlist } = get('SELECT wishlist FROM members WHERE room = ? AND player = ?', id, recipient.id);
+      const giver = get('SELECT deleted FROM players WHERE id = ?', incoming.giver);
       return { recipient: displayPlayer(recipient), wishlist: JSON.parse(wishlist ?? '{}'),
         bought: Boolean(outgoing.bought), received: Boolean(incoming.received), hasSanta: !giver.deleted };
     }
-    if (action === 'status' && method === 'PUT') return writeJson(async ({ status }) => {
-      const room = await roomFor(id, me);
+    if (action === 'status' && method === 'PUT') return writeJson(({ status }) => {
+      const room = roomFor(id, me);
       demandOpen(room);
       demand(['bought', 'received'].includes(status), 400, 'Выберите статус подарка.');
-      await giftFor(room, me, status === 'bought' ? 'giving' : 'receiving');
-      if (status === 'bought') await run('UPDATE gifts SET bought = 1 WHERE room = ? AND giver = ?', room.id, me.id);
-      else await run('UPDATE gifts SET received = 1 WHERE room = ? AND recipient = ?', room.id, me.id);
+      giftFor(room, me, status === 'bought' ? 'giving' : 'receiving');
+      if (status === 'bought') run('UPDATE gifts SET bought = 1 WHERE room = ? AND giver = ?', room.id, me.id);
+      else run('UPDATE gifts SET received = 1 WHERE room = ? AND recipient = ?', room.id, me.id);
       return { ok: true };
     });
     if (action === 'chat' && ['GET', 'POST'].includes(method)) {
@@ -321,12 +319,12 @@ export function makeServer({ databasePath = ':memory:', databaseUrl, databaseCaF
     if (method === 'POST' && path === '/api/session') return createSession(request);
 
     const auth = request.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]{43})$/)?.[1];
-    const me = auth && await store.authenticate(auth);
+    const me = auth && store.authenticate(auth);
     demand(me, 401, 'Войдите в игру ещё раз.');
 
     function write(action) {
-      return transaction(async () => {
-        demand(await store.authenticate(auth), 401, 'Войдите в игру ещё раз.');
+      return transaction(() => {
+        demand(store.authenticate(auth), 401, 'Войдите в игру ещё раз.');
         return action();
       });
     }
@@ -339,12 +337,11 @@ export function makeServer({ databasePath = ':memory:', databaseUrl, databaseCaF
     if (path === '/api/profile' || path.startsWith('/api/profile/')) {
       return profileApi(request, path, me, { write, writeJson });
     }
-    if (path === '/api/rooms' && method === 'GET') return all(`SELECT rooms.id, title, budget, currency, "drawAt", "giftAt",
-      drawn, outcome, CASE WHEN host = ? THEN 1 ELSE 0 END AS host,
-      (SELECT COUNT(*) FROM members WHERE room = rooms.id) AS count
-      FROM rooms JOIN members ON members.room = rooms.id WHERE members.player = ? ORDER BY rooms.${position} DESC`, me.id, me.id);
+    if (path === '/api/rooms' && method === 'GET') return all(`SELECT rooms.id, title, budget, currency, drawAt, giftAt,
+      drawn, outcome, host = ? AS host, (SELECT COUNT(*) FROM members WHERE room = rooms.id) AS count
+      FROM rooms JOIN members ON members.room = rooms.id WHERE members.player = ? ORDER BY rooms.rowid DESC`, me.id, me.id);
 
-    if (path === '/api/rooms' && method === 'POST') return writeJson(async (body) => {
+    if (path === '/api/rooms' && method === 'POST') return writeJson((body) => {
       const title = field(body.title, 70);
       const { budget, currency, drawDay, giftDay } = body;
       const drawAt = new Date(body.drawAt);
@@ -355,21 +352,21 @@ export function makeServer({ databasePath = ':memory:', databaseUrl, databaseCaF
         400, 'Выберите будущую дату вручения, начиная с даты жеребьёвки.');
       demand((drawDay === undefined && giftDay === undefined) || (calendarDay(drawDay) && calendarDay(giftDay) && giftDay >= drawDay),
         400, 'Выберите будущую дату вручения, начиная с даты жеребьёвки.');
-      const id = await store.createRoom(me.id, {
+      const id = store.createRoom(me.id, {
         title, budget, currency, drawAt: drawAt.toISOString(), giftAt: giftAt.toISOString(), drawDay, giftDay,
       });
       return { id };
     });
 
-    if (method === 'POST' && path === '/api/join') return writeJson(async ({ code }) => {
-      const room = await get('SELECT * FROM rooms WHERE code = ? AND EXISTS (SELECT 1 FROM members WHERE room = rooms.id)',
+    if (method === 'POST' && path === '/api/join') return writeJson(({ code }) => {
+      const room = get('SELECT * FROM rooms WHERE code = ? AND EXISTS (SELECT 1 FROM members WHERE room = rooms.id)',
         field(code, 30).toUpperCase());
       demand(room, 404, 'Приглашение не найдено. Проверьте код.');
-      if (!await get('SELECT 1 FROM members WHERE room = ? AND player = ?', room.id, me.id)) {
+      if (!get('SELECT 1 FROM members WHERE room = ? AND player = ?', room.id, me.id)) {
         demandOpen(room);
         demand(!room.drawn, 409, 'Жеребьёвка уже прошла. Состав игры закрыт.');
-        demand((await get('SELECT COUNT(*) AS count FROM members WHERE room = ?', room.id)).count < 60, 409, 'В комнате уже 60 участников.');
-        await run('INSERT INTO members(room, player, wishlist) VALUES(?,?,NULL)', room.id, me.id);
+        demand(get('SELECT COUNT(*) AS count FROM members WHERE room = ?', room.id).count < 60, 409, 'В комнате уже 60 участников.');
+        run('INSERT INTO members VALUES(?,?,NULL)', room.id, me.id);
       }
       return { id: room.id };
     });
@@ -387,17 +384,17 @@ export function makeServer({ databasePath = ':memory:', databaseUrl, databaseCaF
     if (delivering) return;
     delivering = true;
     try {
-      const pending = await all(`SELECT notices.*, players.telegram, players.locale FROM notices JOIN players ON players.id = notices.player
+      const pending = all(`SELECT notices.*, players.telegram, players.locale FROM notices JOIN players ON players.id = notices.player
         WHERE notices.done = 0 AND notices.due <= ? AND players.telegram IS NOT NULL ORDER BY notices.due LIMIT 10`, Date.now());
       for (const notice of pending) {
-        if (!await get('SELECT 1 FROM notices WHERE id = ? AND done = 0', notice.id)) continue;
+        if (!get('SELECT 1 FROM notices WHERE id = ? AND done = 0', notice.id)) continue;
         try {
           await botRequest(token, 'sendMessage', { chat_id: notice.telegram, text: translate(notice.locale, notice.text),
             reply_markup: miniAppButton(translate(notice.locale, 'Открыть игру'), { room: notice.room }) });
-          await run('UPDATE notices SET done = 1 WHERE id = ?', notice.id);
+          run('UPDATE notices SET done = 1 WHERE id = ?', notice.id);
         } catch (error) {
           const delay = Math.max(error.retryAfter ?? 0, error.permanent ? 3600 : 60 * 2 ** notice.attempts);
-          await run('UPDATE notices SET attempts = attempts + 1, done = ?, due = ? WHERE id = ?',
+          run('UPDATE notices SET attempts = attempts + 1, done = ?, due = ? WHERE id = ?',
             Number(notice.attempts >= 3), Date.now() + delay * 1000, notice.id);
         }
       }
@@ -407,8 +404,6 @@ export function makeServer({ databasePath = ':memory:', databaseUrl, databaseCaF
   }
 
   const server = createServer(async (request, response) => {
-    // Leave the body buffered until asynchronous authorization has completed.
-    request.pause();
     try {
       const { pathname } = new URL(request.url, 'http://local');
       response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -418,7 +413,6 @@ export function makeServer({ databasePath = ':memory:', databaseUrl, databaseCaF
       if (staticResponse && await staticResponse) return;
       response.setHeader('Content-Type', 'application/json; charset=utf-8');
       response.setHeader('Cache-Control', 'no-store');
-      await store.ready;
       if (pathname === '/telegram/webhook' && request.method === 'POST' && token && webhookSecret) {
         demand(safeEqual(request.headers['x-telegram-bot-api-secret-token'] ?? '', webhookSecret), 403, 'Недоступно.');
         const { message } = await readJson(request);
@@ -426,13 +420,13 @@ export function makeServer({ databasePath = ':memory:', databaseUrl, databaseCaF
         if (message?.chat?.type === 'private' && start) {
           const invite = start[1]?.match(/^i_([A-Za-z0-9]{1,30})$/)?.[1];
           const text = invite ? 'Вас пригласили сыграть в Тайного Санту.' : 'Откройте Тайного Санту, чтобы создать игру или вступить по коду.';
-          const player = await get('SELECT locale FROM players WHERE identity = ?', 'tg:' + message.chat.id);
+          const player = get('SELECT locale FROM players WHERE identity = ?', 'tg:' + message.chat.id);
           const locale = player?.locale ?? message.from?.language_code;
           await botRequest(token, 'sendMessage', { chat_id: message.chat.id, text: translate(locale, text),
             reply_markup: miniAppButton(translate(locale, invite ? 'Открыть приглашение' : 'Открыть Тайного Санту'), invite ? { invite } : {}) });
         }
         if (message?.chat?.type === 'private' && (message.write_access_allowed || start)) {
-          await run('UPDATE notices SET due = ? WHERE player IN (SELECT id FROM players WHERE telegram = ?) AND attempts > 0 AND done = 0',
+          run('UPDATE notices SET due = ? WHERE player IN (SELECT id FROM players WHERE telegram = ?) AND attempts > 0 AND done = 0',
             Date.now(), String(message.chat.id));
         }
         response.end('{"ok":true}');
@@ -451,14 +445,14 @@ export function makeServer({ databasePath = ':memory:', databaseUrl, databaseCaF
   const timer = token && setInterval(() => processNotices().catch(() => console.error('Failed to process Telegram notifications')), 12000);
   server.on('close', () => {
     clearInterval(timer);
-    void store.close().catch(() => console.error('Failed to close the database'));
+    store.database.close();
   });
-  return Object.assign(server, { databaseReady: store.ready });
+  return server;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { HOST = '127.0.0.1', PORT = '3000', TELEGRAM_BOT_TOKEN: token, TELEGRAM_BOT_USERNAME: botUsername,
-    TELEGRAM_WEBHOOK_SECRET: webhookSecret, PUBLIC_URL: publicUrl, DEMO_MODE, DATABASE_PATH, DATABASE_URL, DATABASE_CA_FILE } = process.env;
+    TELEGRAM_WEBHOOK_SECRET: webhookSecret, PUBLIC_URL: publicUrl, DEMO_MODE, DATABASE_PATH } = process.env;
   const demo = DEMO_MODE === '1' || process.argv.includes('--demo');
   if (demo && (HOST !== '127.0.0.1' || token)) throw new Error('Демо-режим предназначен для локального запуска без токена.');
   if (!demo && (!token || !/^[a-zA-Z0-9_]+$/.test(botUsername ?? '') || !/^[a-zA-Z0-9_-]{16,256}$/.test(webhookSecret ?? ''))) {
@@ -466,17 +460,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   if (!demo && URL.parse(publicUrl ?? '')?.protocol !== 'https:') throw new Error('Укажите PUBLIC_URL с HTTPS.');
   if (!demo && !existsSync(new URL('index.html', frontend))) throw new Error('Соберите интерфейс командой npm run build.');
-  const server = makeServer({
-    databasePath: DATABASE_PATH || (demo ? './data/demo.sqlite' : './data/game.sqlite'),
-    databaseUrl: demo ? undefined : DATABASE_URL, databaseCaFile: DATABASE_CA_FILE,
-    demo, token, botUsername, webhookSecret, publicUrl,
-  });
-  try {
-    await server.databaseReady;
-    server.listen(Number(PORT), HOST, () => console.log('Тайный Санта: http://' + HOST + ':' + PORT + (demo ? ' (локальное демо)' : '')));
-  } catch (error) {
-    console.error('Database startup failed:', error.code ?? error.name);
-    server.close();
-    process.exitCode = 1;
-  }
+  makeServer({ databasePath: DATABASE_PATH || (demo ? './data/demo.sqlite' : './data/game.sqlite'), demo, token, botUsername, webhookSecret, publicUrl })
+    .listen(Number(PORT), HOST, () => console.log('Тайный Санта: http://' + HOST + ':' + PORT + (demo ? ' (локальное демо)' : '')));
 }

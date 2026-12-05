@@ -2,7 +2,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { postgresPool, postgresQueries, sqliteQueries } from './database.js';
 
 export const demoPlayers = [
   { name: 'Аня', avatar: { hero: 'fox', color: 'peach', accessory: 'scarf' } },
@@ -13,7 +12,7 @@ export const demoPlayers = [
 
 const sessionHash = (token) => createHash('sha256').update(token).digest('hex');
 
-function openSqlite(path) {
+export function openStore(path, demo) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const database = new DatabaseSync(path);
   database.exec(`
@@ -66,41 +65,42 @@ function openSqlite(path) {
     CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY);
   `);
 
-  database.exec('BEGIN IMMEDIATE');
-  try {
-    if (!database.prepare('PRAGMA table_info(players)').all().some(({ name }) => name === 'locale')) {
+  const get = (sql, ...args) => database.prepare(sql).get(...args);
+  const all = (sql, ...args) => database.prepare(sql).all(...args);
+  const run = (sql, ...args) => database.prepare(sql).run(...args);
+
+  function transaction(action) {
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      const result = action();
+      database.exec('COMMIT');
+      return result;
+    } catch (error) {
+      database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  transaction(() => {
+    if (!all('PRAGMA table_info(players)').some(({ name }) => name === 'locale')) {
       database.exec('ALTER TABLE players ADD COLUMN locale TEXT');
     }
-    const roomColumns = new Set(database.prepare('PRAGMA table_info(rooms)').all().map(({ name }) => name));
+    const roomColumns = new Set(all('PRAGMA table_info(rooms)').map(({ name }) => name));
     if (!roomColumns.has('drawDay')) database.exec('ALTER TABLE rooms ADD COLUMN drawDay TEXT');
     if (!roomColumns.has('giftDay')) database.exec('ALTER TABLE rooms ADD COLUMN giftDay TEXT');
     if (!roomColumns.has('outcome')) database.exec("ALTER TABLE rooms ADD COLUMN outcome TEXT CHECK(outcome IN ('completed', 'cancelled'))");
-    database.exec('COMMIT');
-  } catch (error) {
-    database.exec('ROLLBACK');
-    database.close();
-    throw error;
-  }
-  return database;
-}
+  });
 
-export function openStore({ path, databaseUrl, caFile, demo }) {
-  if (databaseUrl && demo) throw new Error('Demo uses a separate SQLite database.');
-  const queries = databaseUrl
-    ? postgresQueries(postgresPool(databaseUrl, caFile))
-    : sqliteQueries(openSqlite(path));
-  const { get, run, transaction } = queries;
-
-  async function player(identity, telegram, name, avatar) {
-    await run('INSERT INTO players(id, identity, telegram, name, avatar) VALUES(?,?,?,?,?) ON CONFLICT(identity) DO NOTHING',
+  function player(identity, telegram, name, avatar) {
+    run('INSERT OR IGNORE INTO players(id, identity, telegram, name, avatar) VALUES(?,?,?,?,?)',
       randomUUID(), identity, telegram, name, JSON.stringify(avatar));
     return get('SELECT * FROM players WHERE identity = ?', identity);
   }
 
-  async function session(playerId) {
-    await run('DELETE FROM sessions WHERE expires <= ?', Date.now());
+  function session(playerId) {
+    run('DELETE FROM sessions WHERE expires <= ?', Date.now());
     const token = randomBytes(32).toString('base64url');
-    await run('INSERT INTO sessions(hash, player, expires) VALUES(?,?,?)', sessionHash(token), playerId, Date.now() + 86400000);
+    run('INSERT INTO sessions VALUES(?,?,?)', sessionHash(token), playerId, Date.now() + 86400000);
     return token;
   }
 
@@ -110,41 +110,37 @@ export function openStore({ path, databaseUrl, caFile, demo }) {
       WHERE sessions.hash = ? AND sessions.expires > ? AND players.deleted = 0`, sessionHash(token), Date.now());
   }
 
-  async function createRoom(host, details, code = randomBytes(6).toString('hex').toUpperCase()) {
+  function createRoom(host, details, code = randomBytes(6).toString('hex').toUpperCase()) {
     const id = randomUUID();
-    await run('INSERT INTO rooms(id, code, host, title, budget, currency, "drawAt", "giftAt", "drawDay", "giftDay") VALUES(?,?,?,?,?,?,?,?,?,?)',
+    run('INSERT INTO rooms(id, code, host, title, budget, currency, drawAt, giftAt, drawDay, giftDay) VALUES(?,?,?,?,?,?,?,?,?,?)',
       id, code, host, details.title, details.budget, details.currency, details.drawAt, details.giftAt, details.drawDay ?? null, details.giftDay ?? null);
-    await run('INSERT INTO members(room, player, wishlist) VALUES(?,?,NULL)', id, host);
+    run('INSERT INTO members VALUES(?,?,NULL)', id, host);
     return id;
   }
 
   const queue = (id, room, playerId, message, due = Date.now()) =>
-    run('INSERT INTO notices(id, room, player, text, due) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING', id, room, playerId, message, due);
+    run('INSERT OR IGNORE INTO notices(id, room, player, text, due) VALUES(?,?,?,?,?)', id, room, playerId, message, due);
 
-  const ready = demo ? transaction(async () => {
-    if (await get("SELECT 1 FROM metadata WHERE key = 'demo'")) return;
-    const players = [];
-    for (const [index, sample] of demoPlayers.entries()) {
-      players.push(await player('demo:' + index, null, sample.name, sample.avatar));
-    }
+  if (demo) transaction(() => {
+    if (get("SELECT 1 FROM metadata WHERE key = 'demo'")) return;
+    const players = demoPlayers.map((sample, index) => player('demo:' + index, null, sample.name, sample.avatar));
     const now = Date.now();
-    const room = await createRoom(players[0].id, {
+    const room = createRoom(players[0].id, {
       title: 'Соседи по снегу', budget: 10000, currency: 'KZT',
       drawAt: new Date(now + 3 * 86400000).toISOString(),
       giftAt: new Date(now + 10 * 86400000).toISOString(),
     }, 'SNOW26');
     const samples = ['Чай с пряностями', 'Тёплые носки', 'Скетчбук', 'Настольная игра'];
-    for (const [index, { id }] of players.entries()) {
+    players.forEach(({ id }, index) => {
       const wishlist = JSON.stringify({
         items: [{ title: samples[index], note: 'Буду радоваться всю зиму!', url: '' }],
         avoid: 'Без сильно пахнущих свечей',
       });
-      await run('UPDATE players SET defaults = ? WHERE id = ?', wishlist, id);
-      await run('INSERT OR REPLACE INTO members VALUES(?,?,?)', room, id, wishlist);
-    }
-    await run("INSERT INTO metadata VALUES('demo')");
-  }) : databaseUrl ? get('SELECT 1 FROM metadata LIMIT 1') : Promise.resolve();
-  // The HTTP server also awaits this promise before answering API requests.
-  ready.catch(() => {});
-  return { ...queries, ready, player, session, authenticate, createRoom, queue };
+      run('UPDATE players SET defaults = ? WHERE id = ?', wishlist, id);
+      run('INSERT OR REPLACE INTO members VALUES(?,?,?)', room, id, wishlist);
+    });
+    run("INSERT INTO metadata VALUES('demo')");
+  });
+
+  return { database, get, all, run, transaction, player, session, authenticate, createRoom, queue };
 }
