@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatGameDate } from '../shared/i18n.ts';
-import { chatSeenStorageKey, reconcileOpenedGift, toGameListItem, unreadChatSides, upsertRoomSummary } from '../src/game-state.ts';
+import { chatSeenStorageKey, inviteUrlForClient, parseDeepLink, reconcileOpenedGift, toGameListItem, unreadChatSides, upsertRoomSummary } from '../src/game-state.ts';
 
 const baseAvatar = { hero: 'fox', color: 'peach', accessory: 'scarf' };
 const deletedAvatar = { hero: 'bear', color: 'lavender', accessory: 'none' };
@@ -107,4 +107,30 @@ test('chatSeenStorageKey isolates read markers by player id, room id, and chat s
   assert.match(playerA, /p1/);
   assert.match(playerA, /room-2/);
   assert.match(playerA, /giving/);
+});
+
+test('parseDeepLink extracts invite codes and auth params from both custom scheme and web URLs', () => {
+  assert.deepEqual(parseDeepLink('secretclaus://invite/SNOW26'), { authCode: '', authError: '', invite: 'SNOW26' });
+  assert.deepEqual(parseDeepLink('secretclaus://auth?authCode=abc123&invite=WINTER'), {
+    authCode: 'abc123', authError: '', invite: 'WINTER',
+  });
+  assert.deepEqual(parseDeepLink('secretclaus://auth?authError=cancelled'), {
+    authCode: '', authError: 'cancelled', invite: '',
+  });
+  assert.deepEqual(parseDeepLink('https://santa.example.com/?invite=GIFT99'), {
+    authCode: '', authError: '', invite: 'GIFT99',
+  });
+  assert.equal(parseDeepLink('not a url'), null);
+});
+
+test('inviteUrlForClient returns Telegram link inside Telegram and public web link on Web/APK', () => {
+  const room = { code: 'SNOW26', invite: 'https://t.me/SecretClaus_2027_bot?start=i_SNOW26' };
+  assert.equal(
+    inviteUrlForClient(room, 'https://santa.example.com', true),
+    'https://t.me/SecretClaus_2027_bot?start=i_SNOW26',
+  );
+  assert.equal(
+    inviteUrlForClient(room, 'https://santa.example.com', false),
+    'https://santa.example.com/?invite=SNOW26',
+  );
 });

@@ -54,6 +54,29 @@ export function unreadChatSides(room: Room | null, getSeen: (side: Side) => numb
   return { giving, receiving, any: giving || receiving };
 }
 
+export function parseDeepLink(rawUrl: string): { authCode: string; authError: string; invite: string } | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  const authCode = parsed.searchParams.get('authCode') ?? '';
+  const authError = parsed.searchParams.get('authError') ?? '';
+  let invite = parsed.searchParams.get('invite') ?? '';
+  if (!invite && parsed.host === 'invite') {
+    invite = parsed.pathname.replace(/^\/+|\/+$/g, '');
+  } else if (!invite && parsed.pathname.startsWith('/invite/')) {
+    invite = parsed.pathname.slice(8).replace(/\/+$/, '');
+  }
+  return { authCode, authError, invite };
+}
+
+export function inviteUrlForClient(room: Pick<Room, 'code' | 'invite'>, baseOrigin: string, inTelegram: boolean): string {
+  if (inTelegram) return new URL(room.invite, baseOrigin).href;
+  return new URL('/?invite=' + encodeURIComponent(room.code), baseOrigin).href;
+}
+
 export function createRequestId(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();

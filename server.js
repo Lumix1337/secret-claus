@@ -99,7 +99,7 @@ export function makeServer({
   googleClientId,
   googleClientSecret,
   googleExchange = exchangeGoogleCode,
-  rateLimits = { join: 20, session: 30, chat: 40 },
+  rateLimits = { join: 20, session: 120, chat: 40 },
 } = {}) {
   const store = openStore(databasePath, demo);
   const { get, all, run, transaction } = store;

@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { normalizeLanguage, translate, type Language } from '../shared/i18n.ts';
 import { API_ORIGIN, ApiError, apiUrl, request } from './api';
-import { chatSeenStorageKey, reconcileOpenedGift, toGameListItem, unreadChatSides, upsertRoomSummary } from './game-state';
+import { chatSeenStorageKey, inviteUrlForClient, parseDeepLink, reconcileOpenedGift, toGameListItem, unreadChatSides, upsertRoomSummary } from './game-state';
 import { closeAuthBrowser, isNativeApp, listenAppUrlOpen, listenHardwareBack, openExternalAuth, triggerNativeHaptic } from './native';
 import { loadTelegram, triggerHaptic, type TelegramWebApp } from './telegram-webapp';
 import type { Chat, Config, Exclusion, GameDetails, GameListItem, GameModal, GameOutcome, Gift, GiftStatus, Profile, ProfileChanges, RevealData, Room, Side, View, Wishlist } from './types';
@@ -11,6 +11,7 @@ const sessionKey = 'santa.session';
 const persistedSessionKey = 'santa.session.persist';
 const sessionContextKey = 'santa.session.context';
 const roomKey = 'santa.room';
+const pendingInviteKey = 'santa.pending-invite';
 const chatWindow = 100;
 
 const roomPath = (id: string) => '/rooms/' + id;
@@ -234,7 +235,9 @@ export function useGame() {
     const [me, rooms] = await Promise.all([api<Profile>('/profile?summary=1'), api<GameListItem[]>('/rooms')]);
     const query = new URLSearchParams(location.search);
     const startParam = currentState.current.telegram?.initDataUnsafe?.start_param ?? query.get('tgWebAppStartParam') ?? '';
-    const invite = query.get('invite') ?? (startParam.startsWith('i_') ? startParam.slice(2) : '');
+    const pendingInvite = sessionStorage.getItem(pendingInviteKey) ?? '';
+    if (pendingInvite) sessionStorage.removeItem(pendingInviteKey);
+    const invite = query.get('invite') ?? (startParam.startsWith('i_') ? startParam.slice(2) : pendingInvite);
     const linked = query.get('room') ?? (startParam.startsWith('g_') ? startParam.slice(2) : sessionStorage.getItem(roomKey));
     const firstRoom = rooms.find(({ id }) => id === linked) ?? rooms[0];
     const room = firstRoom ? await readRoom(firstRoom.id).catch((error: unknown) => {
@@ -299,15 +302,9 @@ export function useGame() {
   }
 
   const handleDeepLink = useEffectEvent(async (rawUrl: string) => {
-    let parsed: URL;
-    try {
-      parsed = new URL(rawUrl);
-    } catch {
-      return;
-    }
-    const authCode = parsed.searchParams.get('authCode');
-    const authError = parsed.searchParams.get('authError');
-    const invite = parsed.searchParams.get('invite') || (parsed.pathname.startsWith('/invite/') ? parsed.pathname.slice(8) : '');
+    const parsed = parseDeepLink(rawUrl);
+    if (!parsed) return;
+    const { authCode, authError, invite } = parsed;
     if (authCode || authError) {
       await closeAuthBrowser();
     }
@@ -322,8 +319,9 @@ export function useGame() {
       });
       return;
     }
-    if (invite && currentState.current.me) {
-      showModal({ kind: 'join', code: invite });
+    if (invite) {
+      if (currentState.current.me) showModal({ kind: 'join', code: invite });
+      else sessionStorage.setItem(pendingInviteKey, invite);
     }
   });
 
@@ -623,7 +621,7 @@ export function useGame() {
     register: (name: string, email: string, password: string) => runAction(() => startEmailAuth('/auth/register', { name, email, password })),
     login: (email: string, password: string) => runAction(() => startEmailAuth('/auth/login', { email, password })),
     googleSignIn: () => {
-      const invite = new URLSearchParams(location.search).get('invite') ?? '';
+      const invite = new URLSearchParams(location.search).get('invite') ?? sessionStorage.getItem(pendingInviteKey) ?? '';
       const params = new URLSearchParams({ platform: isNativeApp() ? 'app' : 'web' });
       if (invite) params.set('invite', invite);
       void openExternalAuth(apiUrl('/auth/google/start?' + params.toString()));
@@ -653,7 +651,8 @@ export function useGame() {
     invite() {
       const room = requireRoom();
       const baseOrigin = API_ORIGIN || location.origin;
-      showModal({ kind: 'invite', code: room.code, url: new URL(room.invite, baseOrigin).href, title: room.title });
+      const inTelegram = Boolean(currentState.current.telegram?.initData);
+      showModal({ kind: 'invite', code: room.code, url: inviteUrlForClient(room, baseOrigin, inTelegram), title: room.title });
     },
     join: (code: string) => runAction(async () => {
       const { id } = await api<{ id: string }>('/join', 'POST', { code });
