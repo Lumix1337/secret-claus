@@ -92,7 +92,7 @@ export interface Chat {
 }
 
 export type GameModal =
-  | { kind: 'create' | 'draw' | 'exclusions' | 'delete' }
+  | { kind: 'create' | 'draw' | 'exclusions' | 'delete' | 'delete-room' }
   | { kind: 'join'; code?: string }
   | { kind: 'outcome'; outcome: GameOutcome }
   | { kind: 'invite'; code: string; url: string }

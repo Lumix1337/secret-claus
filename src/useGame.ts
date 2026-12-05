@@ -11,6 +11,8 @@ const roomKey = 'santa.room';
 const chatWindow = 100;
 
 const roomPath = (id: string) => '/rooms/' + id;
+const isMissingRoom = (error: unknown) => error instanceof ApiError && error.status === 404;
+const isRoomView = (view: View) => view === 'room' || view === 'gift' || view === 'chat';
 
 async function telegramSessionContext(initData: string | undefined) {
   if (!initData || !globalThis.crypto?.subtle) return null;
@@ -99,6 +101,22 @@ export function useGame() {
     update({ modal: null, modalError: '' });
   }
 
+  function forgetRoom(id: string) {
+    const { rooms, room, view } = currentState.current;
+    const remaining = rooms.filter((game) => game.id !== id);
+    openedEnvelopes.current.delete(id);
+    sessionStorage.removeItem('santa.keep-open.' + id);
+    if (sessionStorage.getItem(roomKey) === id) sessionStorage.removeItem(roomKey);
+    if (room?.id !== id) {
+      update({ rooms: remaining });
+      return;
+    }
+    update({
+      rooms: remaining, room: null, viewLoading: false, gift: null, chat: null, reveal: false, side: 'giving',
+      ...(isRoomView(view) ? { view: 'rooms', modal: null, modalError: '' } : {}),
+    });
+  }
+
   function expireSession() {
     cancelNavigation();
     forgetSession();
@@ -142,9 +160,14 @@ export function useGame() {
   }
 
   async function selectRoom(id: string) {
-    const room = await readRoom(id);
-    sessionStorage.setItem(roomKey, id);
-    update({ room, view: 'room', gift: null, reveal: false, side: 'giving', chat: null });
+    try {
+      const room = await readRoom(id);
+      sessionStorage.setItem(roomKey, id);
+      update({ room, view: 'room', gift: null, reveal: false, side: 'giving', chat: null });
+    } catch (error) {
+      if (isMissingRoom(error)) forgetRoom(id);
+      throw error;
+    }
   }
 
   async function initializePlayer() {
@@ -154,11 +177,16 @@ export function useGame() {
     const invite = query.get('invite') ?? (startParam.startsWith('i_') ? startParam.slice(2) : '');
     const linked = query.get('room') ?? (startParam.startsWith('g_') ? startParam.slice(2) : sessionStorage.getItem(roomKey));
     const firstRoom = rooms.find(({ id }) => id === linked) ?? rooms[0];
-    const room = firstRoom ? await readRoom(firstRoom.id) : null;
+    const room = firstRoom ? await readRoom(firstRoom.id).catch((error: unknown) => {
+      if (isMissingRoom(error)) return null;
+      throw error;
+    }) : null;
     if (room) sessionStorage.setItem(roomKey, room.id);
+    else sessionStorage.removeItem(roomKey);
     openedEnvelopes.current.clear();
     update({
-      me, rooms, room, view: room ? 'room' : 'rooms', gift: null, reveal: false, side: 'giving', chat: null,
+      me, rooms: firstRoom && !room ? rooms.filter(({ id }) => id !== firstRoom.id) : rooms,
+      room, view: room ? 'room' : 'rooms', gift: null, reveal: false, side: 'giving', chat: null,
       language: !localStorage.getItem(languageKey) && me.locale ? normalizeLanguage(me.locale) : currentState.current.language,
       modal: invite ? { kind: 'join', code: invite } : null, modalError: '',
     });
@@ -274,11 +302,17 @@ export function useGame() {
     });
     try {
       const patch = await readView(view, previous.room, side, controller.signal);
-      if (navigation.current === controller) update({ ...patch, viewLoading: false });
+      if (navigation.current !== controller) return;
+      const roomId = previous.room?.id;
+      if (roomId && patch.rooms && !patch.rooms.some(({ id }) => id === roomId)) forgetRoom(roomId);
+      update({ ...patch, viewLoading: false });
     } catch (error) {
       if (navigation.current !== controller) return;
       if (error instanceof ApiError && error.status === 401) expireSession();
-      else announce(error instanceof Error ? error.message : 'Сервер не смог выполнить запрос. Попробуйте ещё раз.');
+      else {
+        if (previous.room && isRoomView(view) && isMissingRoom(error)) forgetRoom(previous.room.id);
+        announce(error instanceof Error ? error.message : 'Сервер не смог выполнить запрос. Попробуйте ещё раз.');
+      }
     } finally {
       if (navigation.current === controller) {
         navigation.current = null;
@@ -315,8 +349,7 @@ export function useGame() {
         await refreshChat();
         return;
       }
-      const watchingExchange = !room.outcome && (view === 'gift' || view === 'chat');
-      if (view !== 'room' && !watchingExchange) return;
+      if (!isRoomView(view)) return;
       const updatedRoom = await readRoom(room.id);
       if (JSON.stringify(updatedRoom) === JSON.stringify(room)) return;
       const drawJustFinished = updatedRoom.drawn && !room.drawn;
@@ -326,8 +359,14 @@ export function useGame() {
       if (active.modal || actionInProgress.current || navigation.current || document.hidden) return;
       update({ room: updatedRoom, chat });
     } catch (error) {
-      if (token && token === currentState.current.token && !actionInProgress.current &&
-          error instanceof ApiError && error.status === 401) expireSession();
+      const active = currentState.current;
+      if (token && token === active.token && !actionInProgress.current) {
+        if (error instanceof ApiError && error.status === 401) expireSession();
+        else if (active.room === room && active.view === view && !active.modal && !navigation.current && isMissingRoom(error)) {
+          forgetRoom(room.id);
+          announce('Игра не найдена.');
+        }
+      }
       // The next refresh retries. Explicit actions show their own errors.
     } finally {
       pollInProgress.current = false;
@@ -383,6 +422,16 @@ export function useGame() {
       await navigate('room');
       closeModal();
       announce(outcome === 'completed' ? 'Игра завершена' : 'Игра отменена');
+    }),
+    deleteRoom: () => runAction(async () => {
+      const { id } = requireRoom();
+      try {
+        await api(roomPath(id), 'DELETE');
+      } catch (error) {
+        if (!isMissingRoom(error)) throw error;
+      }
+      forgetRoom(id);
+      announce('Игра удалена');
     }),
     exclusion: (method: 'PUT' | 'DELETE', pair: Exclusion) => runAction(async () => {
       const { id } = requireRoom();

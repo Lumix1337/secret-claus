@@ -232,6 +232,12 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       const summary = new URL(request.url, 'http://local').searchParams.get('summary') === '1';
       return roomView(roomFor(id, me), me, !summary);
     }
+    if (!action && method === 'DELETE') return write(() => {
+      const room = roomFor(id, me);
+      demand(room.host === me.id, 403, 'Это действие доступно организатору.');
+      store.deleteRoom(room.id);
+      return { ok: true };
+    });
     if (action === 'outcome' && method === 'PUT') return writeJson(({ outcome }) => {
       const room = roomFor(id, me);
       demand(room.host === me.id, 403, 'Это действие доступно организатору.');

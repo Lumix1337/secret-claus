@@ -69,6 +69,17 @@ export default function ModalView({ game }: { game: Game }) {
       title = t(modal.personal ? 'Личный вишлист' : 'Вишлист для этой игры');
       contents = <WishlistForm wishlist={modal.wishlist} personal={modal.personal} busy={busy} onSave={game.saveWishlist} />;
       break;
+    case 'delete-room':
+      if (!room) return null;
+      title = t('Удалить игру?');
+      contents = <>
+        <p>{t('Игра «{title}», её вишлисты, результаты жеребьёвки и переписки будут удалены у всех участников. Восстановить их нельзя.', { title: room.title })}</p>
+        <form className="page-actions" data-form="delete-room" onSubmit={(event) => { event.preventDefault(); void game.deleteRoom(); }}>
+          <Button tone="outline" disabled={busy} onClick={game.closeModal}>{t('Назад')}</Button>
+          <Button tone="danger" type="submit" disabled={busy}>{t('Удалить игру')}</Button>
+        </form>
+      </>;
+      break;
     case 'delete':
       title = t('Удалить аккаунт?');
       contents = <>
