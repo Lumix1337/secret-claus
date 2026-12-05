@@ -88,14 +88,18 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
     return room;
   }
 
+  function demandOpen(room) {
+    demand(!room.outcome, 409, 'Игра уже закрыта.');
+  }
+
   function roomView(room, me, includeWishlist) {
     const roster = all(`SELECT players.id, players.name, players.avatar, players.deleted, members.wishlist IS NOT NULL AS ready
       FROM members JOIN players ON players.id = members.player
       WHERE members.room = ? ORDER BY members.rowid`, room.id);
     const host = room.host === me.id;
-    const { id, code, title, budget, currency, drawAt, giftAt, drawDay, giftDay, drawn } = room;
+    const { id, code, title, budget, currency, drawAt, giftAt, drawDay, giftDay, drawn, outcome } = room;
     return {
-      id, title, budget, currency, drawAt, giftAt, drawDay, giftDay, drawn: Boolean(drawn), host, hostId: room.host,
+      id, title, budget, currency, drawAt, giftAt, drawDay, giftDay, drawn: Boolean(drawn), outcome, host, hostId: room.host,
       code, invite: inviteLink(code),
       participants: roster.map((player) => ({ ...displayPlayer(player), ready: Boolean(player.ready) })),
       exclusions: host ? all('SELECT first, second FROM exclusions WHERE room = ? ORDER BY first, second', id) : [],
@@ -190,7 +194,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
         run(`DELETE FROM messages WHERE EXISTS (
           SELECT 1 FROM gifts WHERE gifts.room = messages.room AND gifts.giver = messages.giver
           AND (gifts.giver = ? OR gifts.recipient = ?))`, me.id, me.id);
-        run('DELETE FROM members WHERE player = ? AND room IN (SELECT id FROM rooms WHERE drawn = 0)', me.id);
+        run('DELETE FROM members WHERE player = ? AND room IN (SELECT id FROM rooms WHERE drawn = 0 AND outcome IS NULL)', me.id);
         run('UPDATE members SET wishlist = NULL WHERE player = ?', me.id);
         run(`UPDATE rooms SET host = COALESCE((
           SELECT members.player FROM members JOIN players ON players.id = members.player
@@ -202,7 +206,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       });
     }
     if (path === '/api/rooms' && method === 'GET') return all(`SELECT rooms.id, title, budget, currency, drawAt, giftAt,
-      drawn, host = ? AS host, (SELECT COUNT(*) FROM members WHERE room = rooms.id) AS count
+      drawn, outcome, host = ? AS host, (SELECT COUNT(*) FROM members WHERE room = rooms.id) AS count
       FROM rooms JOIN members ON members.room = rooms.id WHERE members.player = ? ORDER BY rooms.rowid DESC`, me.id, me.id);
 
     if (path === '/api/rooms' && method === 'POST') return writeJson((body) => {
@@ -227,6 +231,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
         field(code, 30).toUpperCase());
       demand(room, 404, 'Приглашение не найдено. Проверьте код.');
       if (!get('SELECT 1 FROM members WHERE room = ? AND player = ?', room.id, me.id)) {
+        demandOpen(room);
         demand(!room.drawn, 409, 'Жеребьёвка уже прошла. Состав игры закрыт.');
         demand(get('SELECT COUNT(*) AS count FROM members WHERE room = ?', room.id).count < 60, 409, 'В комнате уже 60 участников.');
         run('INSERT INTO members VALUES(?,?,NULL)', room.id, me.id);
@@ -234,19 +239,30 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       return { id: room.id };
     });
 
-    const match = path.match(/^\/api\/rooms\/([a-f0-9-]+)(?:\/(wishlist|exclusions|draw|gift|chat|status))?$/);
+    const match = path.match(/^\/api\/rooms\/([a-f0-9-]+)(?:\/(wishlist|exclusions|draw|gift|chat|status|outcome))?$/);
     if (match) {
       const [, id, action] = match;
       if (!action && method === 'GET') {
         const summary = new URL(request.url, 'http://local').searchParams.get('summary') === '1';
         return roomView(roomFor(id, me), me, !summary);
       }
+      if (action === 'outcome' && method === 'PUT') return writeJson(({ outcome }) => {
+        const room = roomFor(id, me);
+        demand(room.host === me.id, 403, 'Это действие доступно организатору.');
+        demand(['completed', 'cancelled'].includes(outcome), 400, 'Выберите итог игры.');
+        if (room.outcome === outcome) return { ok: true };
+        demandOpen(room);
+        demand(outcome !== 'completed' || room.drawn, 409, 'Сначала проведите жеребьёвку.');
+        run('UPDATE rooms SET outcome = ? WHERE id = ?', outcome, id);
+        run("DELETE FROM notices WHERE room = ? AND done = 0 AND (id LIKE 'gift:%' OR id LIKE 'draw:%')", id);
+        return { ok: true };
+      });
       if (action === 'wishlist' && method === 'GET') {
         roomFor(id, me);
         return ownWishlist(id, me);
       }
       if (action === 'wishlist' && method === 'PUT') return writeJson((body) => {
-        roomFor(id, me);
+        demandOpen(roomFor(id, me));
         const wishlist = cleanWishlist(body);
         run('UPDATE members SET wishlist = ? WHERE room = ? AND player = ?', JSON.stringify(wishlist), id, me.id);
         return { ok: true };
@@ -254,6 +270,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       if (action === 'exclusions' && ['PUT', 'DELETE'].includes(method)) return writeJson(({ first, second }) => {
         const room = roomFor(id, me);
         demand(room.host === me.id, 403, 'Это действие доступно организатору.');
+        demandOpen(room);
         demand(!room.drawn, 409, 'Жеребьёвка уже прошла.');
         demand(typeof first === 'string' && typeof second === 'string' && first !== second, 400, 'Выберите двух разных игроков.');
         const [one, another] = [first, second].sort();
@@ -266,6 +283,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       if (action === 'draw' && method === 'POST') return write(() => {
         const room = roomFor(id, me);
         demand(room.host === me.id, 403, 'Жеребьёвку запускает организатор.');
+        demandOpen(room);
         if (room.drawn) return { ok: true };
         const players = all('SELECT player FROM members WHERE room = ?', id).map(({ player }) => player);
         demand(players.length >= 3, 409, 'Для жеребьёвки нужны хотя бы три игрока.');
@@ -284,6 +302,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       });
       if (action === 'gift' && method === 'GET') {
         const room = roomFor(id, me);
+        demand(room.outcome !== 'cancelled', 409, 'Игра отменена');
         const outgoing = giftFor(room, me, 'giving');
         const incoming = giftFor(room, me, 'receiving');
         const recipient = get('SELECT * FROM players WHERE id = ?', outgoing.recipient);
@@ -294,7 +313,9 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       }
       if (action === 'status' && method === 'PUT') return writeJson(({ status }) => {
         const room = roomFor(id, me);
+        demandOpen(room);
         demand(['bought', 'received'].includes(status), 400, 'Выберите статус подарка.');
+        giftFor(room, me, status === 'bought' ? 'giving' : 'receiving');
         if (status === 'bought') run('UPDATE gifts SET bought = 1 WHERE room = ? AND giver = ?', room.id, me.id);
         else run('UPDATE gifts SET received = 1 WHERE room = ? AND recipient = ?', room.id, me.id);
         return { ok: true };
@@ -310,14 +331,19 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
           const sync = params.get('sync') === '1';
           const after = sync ? Number(params.get('after') ?? 0) : 0;
           demand(Number.isSafeInteger(after) && after >= 0, 400, 'Выберите диалог.');
-          const canSend = sync ? !get('SELECT deleted FROM players WHERE id = ?', other).deleted : true;
-          if (!canSend) return { canSend, messages: [] };
-          const messages = all(`SELECT id, side, text, sentAt FROM messages
+          const counterpartDeleted = sync && get('SELECT deleted FROM players WHERE id = ?', other).deleted;
+          const canSend = !room.outcome && !counterpartDeleted;
+          const messages = counterpartDeleted ? [] : all(`SELECT id, side, text, sentAt FROM messages
             WHERE room = ? AND giver = ? AND id > ? ORDER BY id DESC LIMIT 100`, id, gift.giver, after)
             .reverse().map((message) => ({ id: message.id, mine: message.side === side, text: message.text, sentAt: message.sentAt }));
-          return sync ? { canSend, messages } : messages;
+          if (!sync) return messages;
+          return { canSend, messages,
+            ...(room.outcome ? { outcome: room.outcome } : {}),
+            ...(counterpartDeleted ? { counterpartDeleted: true } : {}),
+          };
         }
         return writeJson((body) => {
+          demandOpen(roomFor(id, me));
           const text = field(body.text, 1500);
           demand(text, 400, 'Введите сообщение.');
           demand(!get('SELECT deleted FROM players WHERE id = ?', other).deleted, 409, 'Участник удалил свой профиль.');
@@ -339,6 +365,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       const pending = all(`SELECT notices.*, players.telegram, players.locale FROM notices JOIN players ON players.id = notices.player
         WHERE notices.done = 0 AND notices.due <= ? AND players.telegram IS NOT NULL ORDER BY notices.due LIMIT 10`, Date.now());
       for (const notice of pending) {
+        if (!get('SELECT 1 FROM notices WHERE id = ? AND done = 0', notice.id)) continue;
         try {
           await botRequest(token, 'sendMessage', { chat_id: notice.telegram, text: translate(notice.locale, notice.text),
             reply_markup: miniAppButton(translate(notice.locale, 'Открыть игру'), { room: notice.room }) });

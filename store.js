@@ -30,7 +30,8 @@ export function openStore(path, demo) {
     CREATE TABLE IF NOT EXISTS rooms (
       id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, host TEXT NOT NULL REFERENCES players(id),
       title TEXT NOT NULL, budget INTEGER NOT NULL, currency TEXT NOT NULL,
-      drawAt TEXT NOT NULL, giftAt TEXT NOT NULL, drawn INTEGER NOT NULL DEFAULT 0, drawDay TEXT, giftDay TEXT
+      drawAt TEXT NOT NULL, giftAt TEXT NOT NULL, drawn INTEGER NOT NULL DEFAULT 0, drawDay TEXT, giftDay TEXT,
+      outcome TEXT CHECK(outcome IN ('completed', 'cancelled'))
     );
     CREATE TABLE IF NOT EXISTS members (
       room TEXT NOT NULL REFERENCES rooms(id), player TEXT NOT NULL REFERENCES players(id),
@@ -87,6 +88,7 @@ export function openStore(path, demo) {
     const roomColumns = new Set(all('PRAGMA table_info(rooms)').map(({ name }) => name));
     if (!roomColumns.has('drawDay')) database.exec('ALTER TABLE rooms ADD COLUMN drawDay TEXT');
     if (!roomColumns.has('giftDay')) database.exec('ALTER TABLE rooms ADD COLUMN giftDay TEXT');
+    if (!roomColumns.has('outcome')) database.exec("ALTER TABLE rooms ADD COLUMN outcome TEXT CHECK(outcome IN ('completed', 'cancelled'))");
   });
 
   function player(identity, telegram, name, avatar) {

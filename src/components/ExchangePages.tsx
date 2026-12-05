@@ -52,10 +52,16 @@ export function GiftPage({ room, gift, reveal, busy, onRoom, onOpen, onMessage, 
     if (reveal) recipientName.current?.focus({ preventScroll: true });
   }, [reveal]);
   const heading = <RoomHeading title={t('Мой конверт')} roomTitle={room.title} />;
+  if (room.outcome === 'cancelled') {
+    return <>{heading}<Empty title={t('Игра отменена')}>
+      <Button onClick={onRoom}>{t('Вернуться в комнату')}</Button>
+    </Empty></>;
+  }
   if (!gift) {
     return <>{heading}<div className="gift-layout"><section className="panel envelope envelope-intro">
       {room.drawn ? <>
-        <h2>{t('Ваш конверт готов')}</h2><p>{t('Откройте его, чтобы узнать, кому вы дарите подарок.')}</p>
+        <h2>{t(room.outcome === 'completed' ? 'Игра завершена' : 'Ваш конверт готов')}</h2>
+        {!room.outcome && <p>{t('Откройте его, чтобы узнать, кому вы дарите подарок.')}</p>}
         <button type="button" className="envelope-trigger" data-action="open-gift" disabled={busy} onClick={onOpen}>
           <EnvelopeArt /><span className="button primary">{t('Открыть конверт')}</span>
         </button>
@@ -78,7 +84,7 @@ export function GiftPage({ room, gift, reveal, busy, onRoom, onOpen, onMessage, 
       <section className="panel envelope envelope-result">
         <EnvelopeArt card={card} reveal={reveal} />
         <p>{money(room)} · {date(room.giftAt, room.giftDay)}</p>
-        {recipient.deleted ? <p>{t('Получатель удалил профиль.')}</p>
+        {room.outcome ? <p>{t('Игра завершена')}</p> : recipient.deleted ? <p>{t('Получатель удалил профиль.')}</p>
           : <Button tone="primary" data-action="side" data-value="giving" onClick={onMessage}>{t('Написать получателю')}</Button>}
       </section>
       <div className="gift-support">
@@ -86,11 +92,13 @@ export function GiftPage({ room, gift, reveal, busy, onRoom, onOpen, onMessage, 
         <section className="panel details gift-details"><h2>{t('Статусы подарков')}</h2>
           <div className="detail-actions">
             {bought ? <div className="complete">✓ {t('Подарок куплен')}</div>
+              : room.outcome ? <p>{t('Покупка не отмечена')}</p>
               : !recipient.deleted && <Button data-action="status" data-value="bought" disabled={busy}
                 onClick={() => onStatus('bought')}>{t('Отметить покупку')}</Button>}
             {received ? <div className="complete">✓ {t('Подарок получен')}</div>
+              : room.outcome ? <p>{t('Получение не отмечено')}</p>
               : hasSanta ? <Button data-action="status" data-value="received" disabled={busy}
-                onClick={() => onStatus('received')}>{t('Отметить получение')}</Button>
+                onClick={() => onStatus('received')}>{t('Я получил подарок')}</Button>
                 : <p>{t('Ваш Санта удалил профиль.')}</p>}
           </div>
         </section>
@@ -125,6 +133,11 @@ export function ChatPage({ room, chat, side, busy, onRoom, onSide, onSend }: {
   }
 
   const heading = <RoomHeading title={t('Сообщения')} roomTitle={room.title} />;
+  if (!room.drawn && room.outcome) {
+    return <>{heading}<Empty title={t('Игра отменена')}>
+      <Button onClick={onRoom}>{t('Вернуться в комнату')}</Button>
+    </Empty></>;
+  }
   if (!room.drawn || !chat) {
     return <>{heading}
       <Empty title={t('Сообщения откроются после жеребьёвки')}
@@ -149,10 +162,10 @@ export function ChatPage({ room, chat, side, busy, onRoom, onSide, onSend }: {
         <p>{message.text}</p><small>{clock.format(new Date(message.sentAt))}</small>
       </div>) : <p className="chat-empty">{t('Здесь пока тихо. Можно начать с вопроса о подарке.')}</p>}
     </div>
-    {chat.canSend ? <form className="send" data-form="chat" onSubmit={submit}>
+    {chat.canSend && !room.outcome ? <form className="send" data-form="chat" onSubmit={submit}>
       <input ref={field} name="text" aria-label={t('Сообщение')} required maxLength={1500} placeholder={t('Сообщение…')}
         value={draft} onChange={(event) => setDraft(event.currentTarget.value)} />
       <Button tone="primary" type="submit" disabled={busy}>{t('Отправить')}</Button>
-    </form> : <p className="chat-closed">{t('Участник удалил профиль.')}</p>}
+    </form> : <p className="chat-closed">{t(room.outcome ? 'Чат доступен только для чтения.' : 'Участник удалил профиль.')}</p>}
   </div></>;
 }

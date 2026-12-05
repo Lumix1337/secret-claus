@@ -8,7 +8,7 @@ import { Button } from './ui';
 type Game = ReturnType<typeof useGame>;
 
 export default function ModalView({ game }: { game: Game }) {
-  const { t } = useText();
+  const { t, count } = useText();
   const { modal, modalError, room } = game.state;
   const { busy } = game;
   if (!modal) return null;
@@ -42,6 +42,25 @@ export default function ModalView({ game }: { game: Game }) {
       title = t('Исключения');
       contents = <ExclusionsForm room={room} busy={busy} onChange={game.exclusion} />;
       break;
+    case 'outcome': {
+      if (!room) return null;
+      const cancelling = modal.outcome === 'cancelled';
+      title = t(cancelling ? 'Отменить игру?' : 'Завершить игру?');
+      contents = <>
+        <p>{t(cancelling
+          ? 'Игра «{title}» будет отменена для всех участников.'
+          : 'Игра «{title}» будет закрыта для всех участников.', { title: room.title })}</p>
+        {!cancelling && room.progress && <p>{t('Получение подтвердили {done} из {total} участников.', {
+          done: count(room.progress.received), total: count(room.progress.total),
+        })}</p>}
+        <form data-form="outcome" onSubmit={(event) => { event.preventDefault(); void game.finish(modal.outcome); }}>
+          <Button tone={cancelling ? 'danger' : 'primary'} type="submit" disabled={busy}>
+            {t(cancelling ? 'Отменить игру' : 'Завершить игру')}
+          </Button>
+        </form>
+      </>;
+      break;
+    }
     case 'character':
       title = t('Настроить персонажа');
       contents = <CharacterForm profile={modal.profile} busy={busy} onSave={game.saveProfile} />;
