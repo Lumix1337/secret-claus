@@ -653,19 +653,14 @@ export function useGame() {
       triggerHaptic(currentState.current.telegram, 'light');
       await refreshChat({ afterSend: true }).catch(() => {});
     }),
-    readWishlist: (personal: boolean) => runAction(async () => {
-      const wishlist = personal
-        ? (await api<{ wishlist: Wishlist }>('/profile')).wishlist
-        : await api<Wishlist>(roomPath(requireRoom().id) + '/wishlist');
-      showModal({ kind: 'wishlist', wishlist, personal });
+    readWishlist: () => runAction(async () => {
+      const wishlist = await api<Wishlist>(roomPath(requireRoom().id) + '/wishlist');
+      showModal({ kind: 'wishlist', wishlist });
     }),
-    saveWishlist: (wishlist: Wishlist, personal: boolean) => runAction(async () => {
-      if (personal) await api('/profile/wishlist', 'PUT', wishlist);
-      else {
-        const { id } = requireRoom();
-        await api(roomPath(id) + '/wishlist', 'PUT', wishlist);
-        update({ room: await readRoom(id) });
-      }
+    saveWishlist: (wishlist: Wishlist) => runAction(async () => {
+      const { id } = requireRoom();
+      await api(roomPath(id) + '/wishlist', 'PUT', wishlist);
+      update({ room: await readRoom(id) });
       closeModal();
       announce('Вишлист сохранён');
     }),

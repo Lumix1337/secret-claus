@@ -71,8 +71,8 @@ export default function ModalView({ game }: { game: Game }) {
       contents = <CharacterForm profile={modal.profile} busy={busy} onSave={game.saveProfile} />;
       break;
     case 'wishlist':
-      title = t(modal.personal ? 'Личный вишлист' : 'Вишлист для этой игры');
-      contents = <WishlistForm wishlist={modal.wishlist} personal={modal.personal} busy={busy} onSave={game.saveWishlist} />;
+      title = t('Вишлист для этой игры');
+      contents = <WishlistForm wishlist={modal.wishlist} busy={busy} onSave={game.saveWishlist} />;
       break;
     case 'reveal-pairs':
       if (!room) return null;

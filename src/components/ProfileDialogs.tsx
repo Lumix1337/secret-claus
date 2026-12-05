@@ -141,8 +141,8 @@ function WishFields({ entry, onChange, onRemove }: {
 
 const newEntry = (id: number, wish: Wish = { title: '' }): WishEntry => ({ id, wish, processing: false, photoError: '' });
 
-export function WishlistForm({ wishlist, personal, busy, onSave }: {
-  wishlist: Wishlist; personal: boolean; busy: boolean; onSave: (wishlist: Wishlist, personal: boolean) => void;
+export function WishlistForm({ wishlist, busy, onSave }: {
+  wishlist: Wishlist; busy: boolean; onSave: (wishlist: Wishlist) => void;
 }) {
   const { t } = useText();
   const [entries, setEntries] = useState(() => wishlist.items?.length ? wishlist.items.map((wish, id) => newEntry(id, wish)) : [newEntry(0)]);
@@ -169,15 +169,15 @@ export function WishlistForm({ wishlist, personal, busy, onSave }: {
     setError('');
   }
 
-  return <form className="wishlist-form" data-form={personal ? 'defaults' : 'wishlist'} onSubmit={(event) => {
+  return <form className="wishlist-form" data-form="wishlist" onSubmit={(event) => {
     event.preventDefault();
     if (processing) {
       setError('Дождитесь обработки фото и сохраните вишлист.');
       return;
     }
-    onSave({ items: entries.map(({ wish }) => wish), avoid: String(new FormData(event.currentTarget).get('avoid') ?? '') }, personal);
+    onSave({ items: entries.map(({ wish }) => wish), avoid: String(new FormData(event.currentTarget).get('avoid') ?? '') });
   }}>
-    <p>{t(personal ? 'Предлагается при заполнении вишлиста для новой игры.' : 'После жеребьёвки этот список увидит ваш Санта.')}</p>
+    <p>{t('После жеребьёвки этот список увидит ваш Санта.')}</p>
     <div className="wish-entries" ref={container}>
       {entries.map((entry) => <WishFields key={entry.id} entry={entry}
         onChange={(patch) => setEntries((items) => items.map((item) =>
