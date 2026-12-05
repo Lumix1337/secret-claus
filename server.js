@@ -806,6 +806,11 @@ export function makeServer({
         response.end();
         return;
       }
+      if (pathname === '/privacy' && request.method === 'GET') {
+        response.setHeader('Content-Type', 'text/html; charset=utf-8');
+        response.end(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Secret Claus — Privacy Policy</title></head><body><main><h1>Secret Claus — Политика конфиденциальности / Privacy Policy</h1><p>Приложение «Тайный Санта» (Secret Claus) хранит только минимальные данные, необходимые для игры: отображаемое имя, настройки аватара, списки желаний, анонимные сообщения и статусы подарков.</p><p>При входе через Google используется только обезличенный идентификатор аккаунта и имя; адрес электронной почты Google не передаётся другим участникам. Удалить аккаунт и все связанные данные можно в любой момент в разделе «Настройки → Удалить аккаунт».</p><p>Secret Claus stores only the minimum data needed to run a Secret Santa exchange (display name, avatar look, wishlists, anonymous chat messages, and gift statuses). You can permanently delete your account and all data anytime under Settings → Delete account.</p></main></body></html>`);
+        return;
+      }
       const staticResponse = serveAsset(pathname, request, response);
       if (staticResponse && await staticResponse) return;
       response.setHeader('Content-Type', 'application/json; charset=utf-8');
