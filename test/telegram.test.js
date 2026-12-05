@@ -19,5 +19,8 @@ test('Telegram verifies signed data and rejects edited, stale or malformed login
   assert.equal(verifyTelegram(signed, token, now).id, 100);
   assert.equal(verifyTelegram(signed.replace('fixture', 'edited'), token, now), null);
   assert.equal(verifyTelegram(signed + '&auth_date=0', token, now), null);
+  const duplicateHash = new URLSearchParams(signed);
+  duplicateHash.append('hash', duplicateHash.get('hash'));
+  assert.equal(verifyTelegram(duplicateHash.toString(), token, now), null);
   assert.equal(verifyTelegram(signed, token, now + 7200000), null);
 });

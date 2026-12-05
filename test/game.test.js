@@ -70,6 +70,9 @@ test('invited players can complete an anonymous exchange with the organizer', as
   assert.equal((await request('/profile', nextSession.token)).locale, 'kk');
   const drawAt = new Date(Date.now() + 86400000).toISOString();
   const giftAt = new Date(Date.now() + 86400000 * 2).toISOString();
+  await request('/rooms', host.token, 'POST', {
+    title: 'Игра без даты жеребьёвки', budget: 10000, currency: 'KZT', drawAt: null, giftAt,
+  }, 400);
   const players = [host, second, third];
   const { id } = await request('/rooms', host.token, 'POST', {
     title: 'Проверка обмена', budget: 10000, currency: 'KZT',
@@ -114,6 +117,9 @@ test('invited players can complete an anonymous exchange with the organizer', as
   assert.equal((await request(path + '/wishlist', host.token)).items[0].photo, photo);
   await request(path + '/wishlist', host.token, 'PUT', {
     items: [{ title: 'Неподходящий формат', photo: 'data:image/svg+xml;base64,PHN2Zz4=' }],
+  }, 400);
+  await request(path + '/wishlist', host.token, 'PUT', {
+    items: [{ title: 'Книга', url: 'https://example.com:70000/book' }],
   }, 400);
   await Promise.all(players.map(({ token, player }) => request(path + '/wishlist', token, 'PUT', {
     items: [{

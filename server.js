@@ -39,7 +39,7 @@ function cleanWishlist(body) {
     const note = field(item?.note, 350);
     const url = field(item?.url, 1200);
     const photo = item?.photo ?? '';
-    demand(!url || /^https?:\/\/[^\s]+$/i.test(url), 400, 'Ссылка должна начинаться с https:// или http://.');
+    demand(!url || (/^https?:\/\/[^\s]+$/i.test(url) && URL.canParse(url)), 400, 'Укажите корректную ссылку с https:// или http://.');
     demand(title || (!note && !url && !photo), 400, 'Добавьте название к каждому желанию.');
     if (photo !== '') {
       const valid = typeof photo === 'string' && photo.length <= MAX_PHOTO_CHARS && photo.startsWith(JPEG_PREFIX);
@@ -58,7 +58,8 @@ async function readJson(request, limit = 32768) {
   demand(Number(request.headers['content-length'] ?? 0) <= limit, 413, 'Данные слишком большие.');
   const chunks = [];
   let length = 0;
-  for await (const chunk of request) {
+  // Keep the socket open long enough to send a 413 when a streamed body exceeds the limit.
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     length += chunk.length;
     demand(length <= limit, 413, 'Данные слишком большие.');
     chunks.push(chunk);
@@ -344,10 +345,12 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
     if (path === '/api/rooms' && method === 'POST') return writeJson((body) => {
       const title = field(body.title, 70);
       const { budget, currency, drawDay, giftDay } = body;
-      const drawAt = new Date(body.drawAt);
-      const giftAt = new Date(body.giftAt);
       demand(title && Number.isInteger(budget) && budget >= 1 && budget <= 10000000 && ['KZT', 'RUB', 'USD', 'EUR'].includes(currency),
         400, 'Укажите название, бюджет и валюту.');
+    const dates = [body.drawAt, body.giftAt];
+    demand(dates.every((value) => typeof value === 'string' || Number.isFinite(value)),
+      400, 'Выберите будущую дату вручения, начиная с даты жеребьёвки.');
+    const [drawAt, giftAt] = dates.map((value) => new Date(value));
       demand(Number.isFinite(+drawAt) && Number.isFinite(+giftAt) && +giftAt > Date.now() && +giftAt >= +drawAt && +giftAt < Date.now() + 730 * DAY,
         400, 'Выберите будущую дату вручения, начиная с даты жеребьёвки.');
       demand((drawDay === undefined && giftDay === undefined) || (calendarDay(drawDay) && calendarDay(giftDay) && giftDay >= drawDay),
@@ -416,18 +419,20 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       if (pathname === '/telegram/webhook' && request.method === 'POST' && token && webhookSecret) {
         demand(safeEqual(request.headers['x-telegram-bot-api-secret-token'] ?? '', webhookSecret), 403, 'Недоступно.');
         const { message } = await readJson(request);
-        const start = message?.text?.match(/^\/start(?:\s+(\S+))?\s*$/);
-        if (message?.chat?.type === 'private' && start) {
+        const chat = message?.chat;
+        const privateChat = chat?.type === 'private' && Number.isSafeInteger(chat.id) && chat.id > 0;
+        const start = typeof message?.text === 'string' && message.text.match(/^\/start(?:\s+(\S+))?\s*$/);
+        if (privateChat && start) {
           const invite = start[1]?.match(/^i_([A-Za-z0-9]{1,30})$/)?.[1];
           const text = invite ? 'Вас пригласили сыграть в Тайного Санту.' : 'Откройте Тайного Санту, чтобы создать игру или вступить по коду.';
-          const player = get('SELECT locale FROM players WHERE identity = ?', 'tg:' + message.chat.id);
+          const player = get('SELECT locale FROM players WHERE identity = ?', 'tg:' + chat.id);
           const locale = player?.locale ?? message.from?.language_code;
-          await botRequest(token, 'sendMessage', { chat_id: message.chat.id, text: translate(locale, text),
+          await botRequest(token, 'sendMessage', { chat_id: chat.id, text: translate(locale, text),
             reply_markup: miniAppButton(translate(locale, invite ? 'Открыть приглашение' : 'Открыть Тайного Санту'), invite ? { invite } : {}) });
         }
-        if (message?.chat?.type === 'private' && (message.write_access_allowed || start)) {
+        if (privateChat && (message.write_access_allowed || start)) {
           run('UPDATE notices SET due = ? WHERE player IN (SELECT id FROM players WHERE telegram = ?) AND attempts > 0 AND done = 0',
-            Date.now(), String(message.chat.id));
+            Date.now(), String(chat.id));
         }
         response.end('{"ok":true}');
         return;
@@ -438,6 +443,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       if (!error.status) console.error(error.name, 'while processing request');
       response.statusCode = error.status ?? 500;
       response.setHeader('Content-Type', 'application/json; charset=utf-8');
+      if (response.statusCode === 413) response.setHeader('Connection', 'close');
       response.end(JSON.stringify({ error: translate(request.headers['x-santa-language'],
         error.status ? error.message : 'Сервер не смог выполнить запрос. Попробуйте ещё раз.') }));
     }
