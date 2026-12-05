@@ -17,9 +17,9 @@ export function Brand() {
   return <div className="brand"><span className="brand-mark"><Icon name="gift" /></span><span>{t('Тайный Санта')}</span></div>;
 }
 
-export function Empty({ title, description, children }: { title: string; description: string; children?: ReactNode }) {
+export function Empty({ title, description, children }: { title: string; description?: string; children?: ReactNode }) {
   return <div className="empty panel"><span className="empty-mark"><Icon name="gift" /></span>
-    <h2>{title}</h2><p>{description}</p>{children}
+    <h2>{title}</h2>{description && <p>{description}</p>}{children}
   </div>;
 }
 

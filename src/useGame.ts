@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { normalizeLanguage, translate, type Language } from '../shared/i18n.ts';
 import { ApiError, request } from './api';
 import { loadTelegram, type TelegramWebApp } from './telegram-webapp';
-import type { Chat, Config, Exclusion, GameDetails, GameListItem, GameModal, Gift, GiftStatus, Profile, ProfileChanges, Room, Side, View, Wishlist } from './types';
+import type { Chat, Config, Exclusion, GameDetails, GameListItem, GameModal, GameOutcome, Gift, GiftStatus, Profile, ProfileChanges, Room, Side, View, Wishlist } from './types';
 
 const languageKey = 'santa.language';
 const sessionKey = 'santa.session';
@@ -175,8 +175,13 @@ export function useGame() {
     const patch: Partial<GameState> = { view, side, reveal: false };
     if (view === 'profile') patch.me = await api<Profile>('/profile?summary=1');
     if (view === 'rooms') patch.rooms = await api<GameListItem[]>('/rooms');
-    if (view === 'chat' && room?.drawn) patch.chat = await readChat(room.id, side);
-    if (view === 'gift' && room?.drawn && opened.current.has(room.id)) patch.gift = await api<Gift>('/rooms/' + room.id + '/gift');
+    if (room && (view === 'room' || view === 'chat' || view === 'gift')) {
+      const fresh = await readRoom(room.id);
+      patch.room = fresh;
+      if (view === 'chat') patch.chat = fresh.drawn ? await readChat(room.id, side) : null;
+      if (view === 'gift') patch.gift = fresh.drawn && fresh.outcome !== 'cancelled' && opened.current.has(room.id)
+        ? await api<Gift>('/rooms/' + room.id + '/gift') : null;
+    }
     update(patch);
   }
 
@@ -187,10 +192,12 @@ export function useGame() {
     const active = latest.current;
     if (active.room?.id !== room.id || active.view !== 'chat' || active.side !== side ||
         active.chat !== chat || (!sent && acting.current)) return;
-    if (fresh.canSend !== chat.canSend) update({ chat: fresh });
-    else if (fresh.messages.length) {
-      update({ chat: { canSend: fresh.canSend, messages: [...chat.messages, ...fresh.messages].slice(-chatWindow) } });
-    }
+    const currentRoom = fresh.outcome && fresh.outcome !== active.room.outcome
+      ? { ...active.room, outcome: fresh.outcome } : active.room;
+    if (fresh.canSend === chat.canSend && fresh.counterpartDeleted === chat.counterpartDeleted &&
+        !fresh.messages.length && currentRoom === active.room) return;
+    const messages = fresh.counterpartDeleted ? [] : [...chat.messages, ...fresh.messages].slice(-chatWindow);
+    update({ room: currentRoom, chat: { ...fresh, messages } });
   }
 
   const refresh = useEffectEvent(async () => {
@@ -202,11 +209,11 @@ export function useGame() {
         await refreshChat();
         return;
       }
-      const waitingForDraw = !room.drawn && (view === 'gift' || view === 'chat');
-      if (view !== 'room' && !waitingForDraw) return;
+      const watchingExchange = !room.outcome && (view === 'gift' || view === 'chat');
+      if (view !== 'room' && !watchingExchange) return;
       const fresh = await readRoom(room.id);
       if (JSON.stringify(fresh) === JSON.stringify(room)) return;
-      const chat = view === 'chat' && fresh.drawn ? await readChat(room.id, side) : latest.current.chat;
+      const chat = view === 'chat' && fresh.drawn && !room.drawn ? await readChat(room.id, side) : latest.current.chat;
       const active = latest.current;
       if (active.room !== room || active.view !== view || active.side !== side || active.modal || acting.current || document.hidden) return;
       update({ room: fresh, chat });
@@ -257,9 +264,15 @@ export function useGame() {
     draw: () => run(async () => {
       const { id } = requireRoom();
       await api('/rooms/' + id + '/draw', 'POST');
-      update({ room: await readRoom(id) });
       closeModal();
       await navigate('gift');
+    }),
+    finish: (outcome: GameOutcome) => run(async () => {
+      const { id } = requireRoom();
+      await api('/rooms/' + id + '/outcome', 'PUT', { outcome });
+      await navigate('room');
+      closeModal();
+      announce(outcome === 'completed' ? 'Игра завершена' : 'Игра отменена');
     }),
     exclusion: (method: 'PUT' | 'DELETE', pair: Exclusion) => run(async () => {
       const { id } = requireRoom();

@@ -1,7 +1,14 @@
+import { useState } from 'react';
 import { useText } from '../locale';
-import type { GameListItem, Room, View } from '../types';
+import type { GameListItem, GameOutcome, Room, View } from '../types';
 import { Icon, type IconName } from './Icon';
 import { Avatar, Button, Empty, WinterCanvas } from './ui';
+
+function gameStage({ outcome, drawn }: Pick<Room | GameListItem, 'outcome' | 'drawn'>) {
+  if (outcome === 'completed') return 'Игра завершена';
+  if (outcome === 'cancelled') return 'Игра отменена';
+  return drawn ? 'Жеребьёвка прошла' : 'Подготовка';
+}
 
 interface RoomsProps {
   rooms: GameListItem[];
@@ -26,7 +33,7 @@ export function RoomsPage({ rooms, busy, onJoin, onCreate, onRoom }: RoomsProps)
         data-value={room.id} disabled={busy} onClick={() => onRoom(room.id)}>
         <span className="game-icon"><Icon name="gift" /></span>
         <span><strong>{room.title}</strong><small>
-          {t('Игроков: {count}', { count: count(room.count) })} · {money(room)} · {t(room.drawn ? 'Жеребьёвка прошла' : 'Подготовка')}
+          {t('Игроков: {count}', { count: count(room.count) })} · {money(room)} · {t(gameStage(room))}
         </small></span>
         <span className="game-arrow"><Icon name="arrow" /></span>
       </button>)}
@@ -45,15 +52,20 @@ interface RoomProps {
   onDraw: () => void;
   onWish: () => void;
   onExclusions: () => void;
+  onOutcome: (outcome: GameOutcome) => void;
 }
 
-export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWish, onExclusions }: RoomProps) {
+export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWish, onExclusions, onOutcome }: RoomProps) {
   const { t, date, money, count } = useText();
+  const reminderKey = 'santa.keep-open.' + room.id;
+  const [reminderDismissed, setReminderDismissed] = useState(() => sessionStorage.getItem(reminderKey) === '1');
   const players = room.participants.filter((player) => !player.deleted);
   const ready = players.filter((player) => player.ready).length;
   const ownReady = players.some((player) => player.id === playerId && player.ready);
-  const organizer = room.host && !room.drawn;
-  const canDraw = organizer && players.length >= 3;
+  const organizer = room.host && !room.outcome;
+  const canDraw = organizer && !room.drawn && players.length >= 3;
+  const allReceived = room.progress && room.progress.total > 0 && room.progress.received === room.progress.total;
+  const showReminder = organizer && allReceived && !reminderDismissed;
   const facts: [IconName, string, string][] = [
     ['gift', t('Бюджет подарка'), money(room)],
     ['calendar', t('Жеребьёвка'), date(room.drawAt, room.drawDay)],
@@ -64,12 +76,13 @@ export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWis
     <section className="hero">
       <WinterCanvas />
       <div className="hero-copy">
-        <span className="stage"><i />{t(room.drawn ? 'Жеребьёвка прошла' : 'Подготовка')}</span>
+        <span className="stage"><i />{t(gameStage(room))}</span>
         <h1>{room.title}</h1>
         <div className="hero-actions">
-          {room.drawn ? <Button tone="primary" data-action="view" data-value="gift" onClick={() => onView('gift')}>
+          {room.drawn && room.outcome !== 'cancelled' && <Button tone="primary" data-action="view" data-value="gift" onClick={() => onView('gift')}>
             <Icon name="mail" />{t('Мой конверт')}
-          </Button> : <>
+          </Button>}
+          {!room.drawn && !room.outcome && <>
             {canDraw && <Button tone="primary" data-action="draw" onClick={onDraw}><Icon name="shuffle" />{t('Провести жеребьёвку')}</Button>}
             <Button tone={canDraw ? 'hero-secondary' : 'primary'} data-action="invite" onClick={onInvite}>
               <Icon name="link" />{t('Пригласить друзей')}
@@ -83,15 +96,26 @@ export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWis
         <span className="room-fact-icon"><Icon name={symbol} /></span><dt>{label}</dt><dd>{value}</dd>
       </div>)}
     </dl>
+    {showReminder && <section className="panel exchange-ready">
+      <span className="room-wish-icon"><Icon name="check" /></span>
+      <h2>{t('Все получили подарки. Завершить игру?')}</h2>
+      <div className="page-actions">
+        <Button tone="primary" onClick={() => onOutcome('completed')}>{t('Завершить игру')}</Button>
+        <Button tone="outline" onClick={() => {
+          sessionStorage.setItem(reminderKey, '1');
+          setReminderDismissed(true);
+        }}>{t('Оставить открытой')}</Button>
+      </div>
+    </section>}
     <div className={'room-grid' + (organizer || room.progress ? ' with-aside' : '')}>
       <div className="room-main">
-        <section className="panel room-wishlist">
+        {!room.outcome && <section className="panel room-wishlist">
           <span className="room-wish-icon"><Icon name="list" /></span>
           <div><h2>{t('Мой вишлист')}</h2><p>{t(ownReady ? 'Вишлист заполнен' : 'Подскажите Санте, что вас порадует.')}</p></div>
           <Button tone={ownReady ? 'secondary' : 'primary'} data-action="wishlist" disabled={busy} onClick={onWish}>
             {t(ownReady ? 'Редактировать' : 'Заполнить')}
           </Button>
-        </section>
+        </section>}
         <section className="panel roster">
           <div className="section-head">
             <div><h2>{t('Участники')} <span className="count">{count(players.length)}</span></h2>
@@ -117,10 +141,12 @@ export function RoomPage({ room, playerId, busy, onView, onInvite, onDraw, onWis
         {organizer && <section className="panel details">
           <h2>{t('Управление игрой')}</h2>
           <div className="detail-actions">
-            {!canDraw && <p className="field-note">{t('Для жеребьёвки нужны хотя бы три игрока.')}</p>}
-            <Button tone="outline" data-action="exclusions" onClick={onExclusions}>
+            {!room.drawn && !canDraw && <p className="field-note">{t('Для жеребьёвки нужны хотя бы три игрока.')}</p>}
+            {!room.drawn && <Button tone="outline" data-action="exclusions" onClick={onExclusions}>
               {t('Исключения')}{room.exclusions.length ? ' · ' + count(room.exclusions.length) : ''}
-            </Button>
+            </Button>}
+            {room.drawn && !showReminder && <Button tone="primary" onClick={() => onOutcome('completed')}>{t('Завершить игру')}</Button>}
+            <Button tone="danger" onClick={() => onOutcome('cancelled')}>{t('Отменить игру')}</Button>
           </div>
         </section>}
         {room.progress && <section className="panel details progress"><h2>{t('Прогресс обмена')}</h2><dl>

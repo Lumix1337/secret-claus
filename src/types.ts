@@ -4,6 +4,7 @@ import type { Language } from '../shared/i18n.ts';
 export type View = 'rooms' | 'room' | 'gift' | 'chat' | 'profile' | 'settings';
 export type Side = 'giving' | 'receiving';
 export type GiftStatus = 'bought' | 'received';
+export type GameOutcome = 'completed' | 'cancelled';
 export type Currency = 'KZT' | 'RUB' | 'USD' | 'EUR';
 
 export interface Wish {
@@ -47,6 +48,7 @@ export interface GameDetails {
 export interface GameListItem extends GameDetails {
   id: string;
   drawn: boolean | 0 | 1;
+  outcome: GameOutcome | null;
   count: number;
 }
 
@@ -58,6 +60,7 @@ export interface Exclusion {
 export interface Room extends GameDetails {
   id: string;
   drawn: boolean;
+  outcome: GameOutcome | null;
   code: string;
   invite: string;
   host: boolean;
@@ -84,11 +87,14 @@ export interface Message {
 export interface Chat {
   canSend: boolean;
   messages: Message[];
+  outcome?: GameOutcome;
+  counterpartDeleted?: true;
 }
 
 export type GameModal =
   | { kind: 'create' | 'draw' | 'exclusions' | 'delete' }
   | { kind: 'join'; code?: string }
+  | { kind: 'outcome'; outcome: GameOutcome }
   | { kind: 'invite'; code: string; url: string }
   | { kind: 'character'; profile: Profile }
   | { kind: 'wishlist'; wishlist: Wishlist; personal: boolean };

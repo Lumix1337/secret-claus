@@ -50,9 +50,10 @@ function MainView({ game, appearance }: { game: Game; appearance: Appearance }) 
     onTheme={appearance.changeTheme} onDemo={game.demo} onNotifications={game.notifications} onDelete={() => game.showModal({ kind: 'delete' })} />;
   if (view === 'rooms' || !room || !me) return <RoomsPage rooms={rooms} busy={game.busy}
     onCreate={() => game.showModal({ kind: 'create' })} onJoin={() => game.showModal({ kind: 'join' })} onRoom={game.room} />;
-  if (view === 'room') return <RoomPage room={room} playerId={me.id} busy={game.busy} onView={game.view}
+  if (view === 'room') return <RoomPage key={room.id} room={room} playerId={me.id} busy={game.busy} onView={game.view}
     onInvite={game.invite} onDraw={() => game.showModal({ kind: 'draw' })}
-    onWish={() => void game.readWishlist(false)} onExclusions={() => game.showModal({ kind: 'exclusions' })} />;
+    onWish={() => void game.readWishlist(false)} onExclusions={() => game.showModal({ kind: 'exclusions' })}
+    onOutcome={(outcome) => game.showModal({ kind: 'outcome', outcome })} />;
   if (view === 'gift') return <GiftPage room={room} gift={gift} reveal={reveal} busy={game.busy}
     onRoom={() => void game.view('room')} onOpen={game.openGift} onMessage={() => void game.side('giving')} onStatus={game.status} />;
   return <ChatPage key={room.id + ':' + side} room={room} chat={chat} side={side} busy={game.busy}

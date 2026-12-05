@@ -76,6 +76,9 @@ test('invited players can complete an anonymous exchange with the organizer', as
     drawAt, giftAt, drawDay: drawAt.slice(0, 10), giftDay: giftAt.slice(0, 10),
   });
   const path = '/rooms/' + id;
+  assert.equal((await request(path, host.token)).outcome, null);
+  await request(path + '/status', host.token, 'PUT', { status: 'received' }, 409);
+  await request(path + '/outcome', host.token, 'PUT', { outcome: 'completed' }, 409);
   const { code, drawDay, giftDay } = await request(path, host.token);
   assert.equal(drawDay, drawAt.slice(0, 10));
   assert.equal(giftDay, giftAt.slice(0, 10));
@@ -138,6 +141,9 @@ test('invited players can complete an anonymous exchange with the organizer', as
   assert.equal(hostView.host, true);
   assert.deepEqual(hostView.progress, {total: 3, bought: 0, received: 0});
   assert.equal(Object.hasOwn(hostView, 'gifts'), false);
+  await request(path + '/outcome', second.token, 'PUT', { outcome: 'completed' }, 403);
+  await request(path + '/outcome', second.token, 'PUT', { outcome: 'cancelled' }, 403);
+  await request(path + '/outcome', outsider.token, 'PUT', { outcome: 'cancelled' }, 404);
 
   const recipient = players.find(({ player }) => player.id === gifts[0].recipient.id);
   await request(path + '/chat?side=giving', host.token, 'POST', { text: 'Подойдёт в мягкой обложке?' });
@@ -171,7 +177,7 @@ test('invited players can complete an anonymous exchange with the organizer', as
   await request('/profile', host.token, 'GET', undefined, 401);
   assert.equal((await request(path + '/gift', recipient.token)).hasSanta, false);
   assert.deepEqual(await request(path + '/chat?side=receiving', recipient.token), []);
-  assert.deepEqual(await request(after, recipient.token), { canSend: false, messages: [] });
+  assert.deepEqual(await request(after, recipient.token), { canSend: false, messages: [], counterpartDeleted: true });
   const santa = players[gifts.findIndex((gift) => gift.recipient.id === host.player.id)];
   const deletedGift = await request(path + '/gift', santa.token);
   assert.equal(deletedGift.recipient.name, 'Игрок удалён');
@@ -185,4 +191,51 @@ test('invited players can complete an anonymous exchange with the organizer', as
   } finally {
     database.close();
   }
+
+  // The organizer can close the exchange early with outstanding confirmations.
+  await Promise.all([1, 2].map(() => request(path + '/outcome', second.token, 'PUT', { outcome: 'completed' })));
+  assert.equal((await request(path, third.token)).outcome, 'completed');
+  assert.equal((await request('/rooms', third.token)).find((room) => room.id === id).outcome, 'completed');
+  await request(path + '/outcome', second.token, 'PUT', { outcome: 'cancelled' }, 409);
+  await request(path + '/status', third.token, 'PUT', { status: 'received' }, 409);
+  await request(path + '/wishlist', third.token, 'PUT', { items: [] }, 409);
+  await request(path + '/chat?side=giving', third.token, 'POST', { text: 'Игра закрыта' }, 409);
+  const archivedChat = await request(path + '/chat?side=giving&sync=1', recipient.token);
+  assert.equal(archivedChat.canSend, false);
+  assert.equal(archivedChat.outcome, 'completed');
+  assert.equal(archivedChat.messages.at(-1).text, 'Можно уточнить размер?');
+  assert.deepEqual(await request(after, recipient.token), {
+    canSend: false, messages: [], outcome: 'completed', counterpartDeleted: true,
+  });
+  await request(path + '/gift', third.token);
+
+  const cancelRoom = async (drawn) => {
+    const { id: roomId } = await request('/rooms', second.token, 'POST', {
+      title: 'Отмена игры', budget: 10000, currency: 'KZT', drawAt, giftAt,
+    });
+    const roomPath = '/rooms/' + roomId;
+    const { code: invite } = await request(roomPath, second.token);
+    if (drawn) {
+      await Promise.all([third, outsider].map(({ token }) => request('/join', token, 'POST', { code: invite })));
+      await request(roomPath + '/draw', second.token, 'POST');
+      await Promise.all([second, third, outsider].map(({ token }) =>
+        request(roomPath + '/status', token, 'PUT', { status: 'received' })));
+      const room = await request(roomPath, second.token);
+      assert.equal(room.progress.received, 3);
+      assert.equal(room.outcome, null);
+    }
+    await request(roomPath + '/outcome', second.token, 'PUT', { outcome: 'cancelled' });
+    assert.equal((await request(roomPath, second.token)).outcome, 'cancelled');
+    await request(roomPath + '/draw', second.token, 'POST', undefined, 409);
+    assert.equal((await request(roomPath + '/gift', second.token, 'GET', undefined, 409, 'en')).error, 'Game cancelled');
+    if (!drawn) await request('/join', outsider.token, 'POST', { code: invite }, 409);
+    const db = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+      assert.equal(db.prepare("SELECT COUNT(*) AS count FROM notices WHERE room = ? AND (id LIKE 'gift:%' OR id LIKE 'draw:%')").get(roomId).count, 0);
+    } finally {
+      db.close();
+    }
+  };
+  await cancelRoom(false);
+  await cancelRoom(true);
 });
