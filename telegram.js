@@ -11,14 +11,20 @@ export function verifyTelegram(data, token, now = Date.now()) {
   if (typeof data !== 'string' || data.length > 8192) return null;
   const params = new URLSearchParams(data);
   const hash = params.get('hash');
+  if (!hash || !/^[a-f0-9]{64}$/.test(hash) || new Set(params.keys()).size !== params.size) return null;
   params.delete('hash');
-  if (!hash || new Set(params.keys()).size !== params.size) return null;
+  for (const [key, value] of params) {
+    if (!/^[a-z][a-z0-9_]*$/.test(key) || /[\r\n\0]/.test(value)) return null;
+  }
+  const timestamp = params.get('auth_date');
+  if (!timestamp || !/^\d+$/.test(timestamp)) return null;
+  const issued = Number(timestamp) * 1000;
+  if (!Number.isSafeInteger(issued) || issued < now - 3600000 || issued > now + 60000) return null;
   params.sort();
   const message = [...params].map(([key, value]) => key + '=' + value).join('\n');
   const secret = createHmac('sha256', 'WebAppData').update(token).digest();
   const expected = createHmac('sha256', secret).update(message).digest('hex');
-  const issued = Number(params.get('auth_date')) * 1000;
-  if (!safeEqual(hash, expected) || !Number.isFinite(issued) || issued < now - 3600000 || issued > now + 60000) return null;
+  if (!safeEqual(hash, expected)) return null;
   try {
     const user = JSON.parse(params.get('user'));
     return Number.isSafeInteger(user?.id) && user.id > 0 ? user : null;

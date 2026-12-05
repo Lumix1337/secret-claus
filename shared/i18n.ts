@@ -222,7 +222,7 @@ const messages: Record<string, [string, string]> = {
   "Аккаунт удалён": ["Аккаунт жойылды", "Account deleted"],
   "Не удалось загрузить Telegram Mini App. Откройте игру ещё раз.": ["Telegram Mini App жүктелмеді. Ойынды қайта ашыңыз.", "Couldn’t load the Telegram Mini App. Open the game again."],
   "Открыть игру снова": ["Ойынды қайта ашу", "Reopen game"],
-  "Ссылка должна начинаться с https:// или http://.": ["Сілтеме https:// немесе http:// деп басталуы керек.", "The link must start with https:// or http://."],
+  "Укажите корректную ссылку с https:// или http://.": ["https:// немесе http:// деп басталатын жарамды сілтемені енгізіңіз.", "Enter a valid link starting with https:// or http://."],
   "Добавьте название к каждому желанию.": ["Әр тілекке атау беріңіз.", "Give each wish a name."],
   "Загрузите фото через поле карточки желания.": ["Тілек карточкасындағы өріс арқылы сурет жүктеңіз.", "Upload the photo using the wish card’s photo field."],
   "Данные слишком большие.": ["Дерек көлемі тым үлкен.", "The data is too large."],
