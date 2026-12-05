@@ -11,6 +11,7 @@ const toast = document.querySelector('#toast');
 const query = new URLSearchParams(location.search);
 const languageKey = 'santa.language';
 const themeKey = 'santa.theme';
+const chatWindow = 100;
 const themes = [['pine', 'Тёмная'], ['red-white', 'Красно-белая']];
 let savedLanguage = localStorage.getItem(languageKey);
 let language = normalizeLanguage(savedLanguage);
@@ -18,7 +19,7 @@ const t = (text, values) => translate(language, text, values);
 const languages = [['ru', 'RU', 'Русский'], ['kk', 'KZ', 'Қазақша'], ['en', 'EN', 'English']];
 const state = {
   token: sessionStorage.getItem('santa.session'), me: null, rooms: [], room: null,
-  view: 'room', gift: null, side: 'giving', thread: [], opened: new Set(),
+  view: 'room', gift: null, side: 'giving', chat: null, opened: new Set(),
 };
 const esc = (value = '') => String(value).replace(/[&<>"']/g, (symbol) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[symbol]);
@@ -283,22 +284,22 @@ function giftPage(room, reveal) {
       : '<p>' + t('Ваш Санта удалил профиль.') + '</p>') + '</div></section></div></div>';
 }
 
-function messageRows() {
-  return state.thread.length ? state.thread.map((message) =>
+function messageRows(messages) {
+  return messages.map((message) =>
     '<div class="bubble ' + (message.mine ? 'mine' : '') + '"><p>' + esc(message.text) + '</p><small>' +
-      new Date(message.sentAt).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit' }) + '</small></div>').join('')
-    : '<p class="chat-empty">' + t('Здесь пока тихо. Можно начать с вопроса о подарке.') + '</p>';
+      new Date(message.sentAt).toLocaleTimeString(language, { hour: '2-digit', minute: '2-digit' }) + '</small></div>').join('');
 }
 
 function chatPage(room) {
   const heading = roomHeading(t('Сообщения'), room);
   if (!room.drawn) return heading + empty(t('Сообщения откроются после жеребьёвки'), t('Здесь можно уточнить детали подарка у получателя или ответить своему Санте.'),
     button('view', t('Вернуться в комнату'), 'secondary', 'room'));
-  const canSend = state.side === 'giving' ? !state.gift.recipient.deleted : state.gift.hasSanta;
+  const { canSend, messages } = state.chat;
   return heading + '<div class="panel chat">' +
     '<div class="chat-tabs">' + button('side', t('Мой получатель'), state.side === 'giving' ? 'secondary selected' : 'quiet', 'giving') +
     button('side', t('Мой Санта'), state.side === 'receiving' ? 'secondary selected' : 'quiet', 'receiving') + '</div>' +
-    '<div class="messages" aria-live="polite">' + messageRows() + '</div>' +
+    '<div class="messages" aria-live="polite">' + (messageRows(messages) ||
+      '<p class="chat-empty">' + t('Здесь пока тихо. Можно начать с вопроса о подарке.') + '</p>') + '</div>' +
     (canSend ? '<form class="send" data-form="chat"><input name="text" aria-label="' + t('Сообщение') + '" required maxlength="1500" placeholder="' + t('Сообщение…') + '">' +
     '<button class="button primary" type="submit">' + t('Отправить') + '</button></form>' : '<p class="chat-closed">' + t('Участник удалил профиль.') + '</p>') + '</div>';
 }
@@ -384,15 +385,18 @@ async function loadRoom(id) {
   state.room = room;
 }
 
-async function setView(view) {
+const loadChat = (id, side, after = 0) => api('/rooms/' + id + '/chat?side=' + side + '&sync=1&after=' + after);
+
+async function setView(view, side = state.side) {
   const changed = state.view !== view;
-  state.view = view;
-  if (view === 'profile') state.me = await api('/profile');
+  if (view === 'profile') state.me = await api('/profile?summary=1');
   if (view === 'rooms') state.rooms = await api('/rooms');
-  if (state.room?.drawn && (view === 'chat' || (view === 'gift' && state.opened.has(state.room.id)))) {
+  if (state.room?.drawn && view === 'chat') state.chat = await loadChat(state.room.id, side);
+  if (state.room?.drawn && view === 'gift' && state.opened.has(state.room.id)) {
     state.gift = await api('/rooms/' + state.room.id + '/gift');
-    if (view === 'chat') state.thread = await api('/rooms/' + state.room.id + '/chat?side=' + state.side);
   }
+  state.view = view;
+  state.side = side;
   render();
   if (changed) {
     window.scrollTo(0, 0);
@@ -405,7 +409,7 @@ async function selectRoom(id) {
   await loadRoom(id);
   state.gift = null;
   state.side = 'giving';
-  state.thread = [];
+  state.chat = null;
   sessionStorage.setItem('santa.room', id);
   await setView('room');
 }
@@ -418,11 +422,12 @@ async function startSession(data) {
 }
 
 async function initializePlayer() {
-  state.me = await api('/profile');
+  state.me = await api('/profile?summary=1');
   if (!savedLanguage && state.me.locale) applyLanguage(state.me.locale);
   state.rooms = await api('/rooms');
   state.room = null;
   state.gift = null;
+  state.chat = null;
   state.opened.clear();
   const start = state.telegram?.initDataUnsafe?.start_param ?? query.get('tgWebAppStartParam') ?? '';
   const invite = query.get('invite') ?? (start.startsWith('i_') ? start.slice(2) : '');
@@ -605,10 +610,7 @@ async function handleClick(control) {
       await setView('gift');
       announce(value === 'bought' ? t('Покупка отмечена') : t('Получение отмечено'));
       break;
-    case 'side':
-      state.side = value;
-      await setView('chat');
-      break;
+    case 'side': await setView('chat', value); break;
     case 'add-wish': {
       const entries = dialog.querySelector('.wish-entries');
       if (entries.children.length >= 12) throw new Error(t('Можно добавить до 12 желаний.'));
@@ -698,7 +700,7 @@ async function handleSubmit(form) {
     }
     case 'profile': {
       const { name, hero, color, accessory } = fields;
-      await api('/profile', 'PUT', { name, avatar: { hero, color, accessory }, wishlist: state.me.wishlist });
+      await api('/profile', 'PATCH', { name, avatar: { hero, color, accessory } });
       if (room) await loadRoom(room.id);
       dialog.close();
       await setView('profile');
@@ -714,8 +716,7 @@ async function handleSubmit(form) {
       }));
       const wishlist = { items, avoid: fields.avoid };
       if (form.dataset.form === 'defaults') {
-        await api('/profile', 'PUT', { name: state.me.name, avatar: state.me.avatar, wishlist });
-        state.me = await api('/profile');
+        await api('/profile/wishlist', 'PUT', wishlist);
       } else {
         await api(route + '/wishlist', 'PUT', wishlist);
         await loadRoom(room.id);
@@ -739,7 +740,7 @@ async function handleSubmit(form) {
     case 'chat':
       await api(route + '/chat?side=' + state.side, 'POST', fields);
       form.reset();
-      await refreshThread();
+      await refreshThread(true);
       form.elements.text.focus();
       break;
     case 'delete':
@@ -748,6 +749,8 @@ async function handleSubmit(form) {
       state.token = null;
       state.me = null;
       state.room = null;
+      state.gift = null;
+      state.chat = null;
       dialog.close();
       render();
       announce(t('Аккаунт удалён'));
@@ -818,17 +821,26 @@ window.addEventListener('storage', (event) => {
   if (event.key === themeKey || event.key === null) applyTheme(localStorage.getItem(themeKey));
 });
 
-async function refreshThread() {
+async function refreshThread(sent = false) {
   const roomId = state.room.id;
-  const side = state.side;
-  const thread = await api('/rooms/' + roomId + '/chat?side=' + side);
-  if (state.room?.id !== roomId || state.view !== 'chat' || state.side !== side) return;
-  if (JSON.stringify(thread) === JSON.stringify(state.thread)) return;
-  state.thread = thread;
+  const { side, chat } = state;
+  const fresh = await loadChat(roomId, side, chat.messages.at(-1)?.id);
+  if (state.room?.id !== roomId || state.view !== 'chat' || state.side !== side || state.chat !== chat || (!sent && acting)) return;
+  if (fresh.canSend !== chat.canSend) {
+    state.chat = fresh;
+    render();
+    scrollMessages();
+    return;
+  }
+  if (!fresh.messages.length) return;
+  state.chat = { canSend: fresh.canSend, messages: [...chat.messages, ...fresh.messages].slice(-chatWindow) };
   const container = app.querySelector('.messages');
   if (container) {
-    container.innerHTML = messageRows();
-    scrollMessages();
+    const follow = sent || container.scrollHeight - container.scrollTop - container.clientHeight < 48;
+    container.querySelector('.chat-empty')?.remove();
+    container.insertAdjacentHTML('beforeend', messageRows(fresh.messages));
+    while (container.childElementCount > chatWindow) container.firstElementChild.remove();
+    if (follow) scrollMessages();
   }
 }
 
@@ -837,17 +849,22 @@ setInterval(async () => {
   if (!state.room || document.hidden || dialog.open || acting || refreshing) return;
   refreshing = true;
   try {
-    const { id } = state.room;
-    if (state.view === 'chat' && state.room.drawn) await refreshThread();
-    if (state.view === 'room' || (['gift', 'chat'].includes(state.view) && !state.room.drawn)) {
-      const fresh = await api('/rooms/' + id + '?summary=1');
-      if (state.room?.id === id && !acting && !dialog.open &&
-        (state.view === 'room' || (['gift', 'chat'].includes(state.view) && !state.room.drawn)) &&
-        JSON.stringify(fresh) !== JSON.stringify(state.room)) {
-        state.room = fresh;
-        await setView(state.view);
-      }
+    const { room, view, side } = state;
+    if (view === 'chat' && room.drawn) {
+      await refreshThread();
+      return;
     }
+    const waitingForDraw = !room.drawn && ['gift', 'chat'].includes(view);
+    if (view !== 'room' && !waitingForDraw) return;
+    const fresh = await api('/rooms/' + room.id + '?summary=1');
+    if (JSON.stringify(fresh) === JSON.stringify(room)) return;
+    const showChat = view === 'chat' && fresh.drawn;
+    const chat = showChat ? await loadChat(room.id, side) : state.chat;
+    if (state.room !== room || state.view !== view || state.side !== side || acting || dialog.open || document.hidden) return;
+    state.room = fresh;
+    state.chat = chat;
+    render();
+    if (showChat) scrollMessages();
   } catch {
     // Retry on the next refresh. User actions show errors directly.
   } finally {
