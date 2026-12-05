@@ -36,7 +36,7 @@ export function openStore(path, demo) {
     );
     CREATE TABLE IF NOT EXISTS members (
       room TEXT NOT NULL REFERENCES rooms(id), player TEXT NOT NULL REFERENCES players(id),
-      wishlist TEXT, PRIMARY KEY(room, player)
+      wishlist TEXT, wishlistUpdatedAt TEXT, PRIMARY KEY(room, player)
     );
     CREATE INDEX IF NOT EXISTS members_player ON members(player);
     CREATE TABLE IF NOT EXISTS exclusions (
@@ -99,6 +99,8 @@ export function openStore(path, demo) {
     if (!giftColumns.has('thanksText')) database.exec('ALTER TABLE gifts ADD COLUMN thanksText TEXT');
     if (!giftColumns.has('thanksPhoto')) database.exec('ALTER TABLE gifts ADD COLUMN thanksPhoto TEXT');
     if (!giftColumns.has('thanksAt')) database.exec('ALTER TABLE gifts ADD COLUMN thanksAt TEXT');
+    const memberColumns = new Set(all('PRAGMA table_info(members)').map(({ name }) => name));
+    if (!memberColumns.has('wishlistUpdatedAt')) database.exec('ALTER TABLE members ADD COLUMN wishlistUpdatedAt TEXT');
   });
 
   function player(identity, telegram, name, avatar) {
@@ -125,7 +127,7 @@ export function openStore(path, demo) {
     run('INSERT INTO rooms(id, code, host, title, budget, currency, drawAt, giftAt, drawDay, giftDay, requestId) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
       id, code, host, details.title, details.budget, details.currency, details.drawAt, details.giftAt,
       details.drawDay ?? null, details.giftDay ?? null, details.requestId ?? null);
-    run('INSERT INTO members VALUES(?,?,NULL)', id, host);
+    run('INSERT INTO members(room, player, wishlist) VALUES(?,?,NULL)', id, host);
     return id;
   }
 
@@ -157,7 +159,8 @@ export function openStore(path, demo) {
         avoid: 'Без сильно пахнущих свечей',
       });
       run('UPDATE players SET defaults = ? WHERE id = ?', wishlist, id);
-      run('INSERT OR REPLACE INTO members VALUES(?,?,?)', room, id, wishlist);
+      run('INSERT OR REPLACE INTO members(room, player, wishlist, wishlistUpdatedAt) VALUES(?,?,?,?)',
+        room, id, wishlist, new Date(now).toISOString());
     });
     run("INSERT INTO metadata VALUES('demo')");
   });

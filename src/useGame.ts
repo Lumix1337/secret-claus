@@ -1,8 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { normalizeLanguage, translate, type Language } from '../shared/i18n.ts';
 import { ApiError, request } from './api';
-import { reconcileOpenedGift, toGameListItem, upsertRoomSummary } from './game-state';
-import { loadTelegram, type TelegramWebApp } from './telegram-webapp';
+import { reconcileOpenedGift, toGameListItem, unreadChatSides, upsertRoomSummary } from './game-state';
+import { loadTelegram, triggerHaptic, type TelegramWebApp } from './telegram-webapp';
 import type { Chat, Config, Exclusion, GameDetails, GameListItem, GameModal, GameOutcome, Gift, GiftStatus, Profile, ProfileChanges, RevealData, Room, Side, View, Wishlist } from './types';
 
 const languageKey = 'santa.language';
@@ -12,8 +12,14 @@ const roomKey = 'santa.room';
 const chatWindow = 100;
 
 const roomPath = (id: string) => '/rooms/' + id;
+const chatSeenKey = (id: string, side: Side) => 'santa.chat.seen.' + id + '.' + side;
 const isMissingRoom = (error: unknown) => error instanceof ApiError && error.status === 404;
 const isRoomView = (view: View) => view === 'room' || view === 'gift' || view === 'chat';
+
+function readSeenChat(id: string, side: Side) {
+  const value = Number(localStorage.getItem(chatSeenKey(id, side)) ?? 0);
+  return Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
 
 async function telegramSessionContext(initData: string | undefined) {
   if (!initData || !globalThis.crypto?.subtle) return null;
@@ -66,8 +72,20 @@ export function useGame() {
   const pollInProgress = useRef(false);
   const openedEnvelopes = useRef(new Set<string>());
   const pendingCreatedRoom = useRef<{ requestId: string; id: string } | null>(null);
+  const [seenVersion, setSeenVersion] = useState(0);
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number>(0);
+
+  function markChatSeen(id: string, side: Side, messages: Chat['messages'], head = 0) {
+    let latest = head;
+    for (const message of messages) {
+      if (!message.mine && message.id > latest) latest = message.id;
+    }
+    if (latest > readSeenChat(id, side)) {
+      localStorage.setItem(chatSeenKey(id, side), String(latest));
+      setSeenVersion((value) => value + 1);
+    }
+  }
 
   function update(patch: Partial<GameState>) {
     const next = { ...currentState.current, ...patch };
@@ -271,6 +289,7 @@ export function useGame() {
     if (!room || view === 'settings') return {};
     if (view === 'chat' && room.drawn) {
       const chat = await readChat(room.id, side, 0, signal);
+      markChatSeen(room.id, side, chat.messages, room.chatHeads?.[side] ?? 0);
       return { chat, room: chat.outcome ? { ...room, outcome: chat.outcome } : room };
     }
     const updatedRoom = await readRoom(room.id, signal);
@@ -278,7 +297,11 @@ export function useGame() {
       room: updatedRoom,
       rooms: upsertRoomSummary(currentState.current.rooms, toGameListItem(updatedRoom)),
     };
-    if (view === 'chat') patch.chat = updatedRoom.drawn ? await readChat(room.id, side, 0, signal) : null;
+    if (view === 'chat') {
+      const chat = updatedRoom.drawn ? await readChat(room.id, side, 0, signal) : null;
+      if (chat) markChatSeen(room.id, side, chat.messages, updatedRoom.chatHeads?.[side] ?? 0);
+      patch.chat = chat;
+    }
     if (view === 'gift') {
       const showOpenedEnvelope = updatedRoom.drawn && updatedRoom.outcome !== 'cancelled' && openedEnvelopes.current.has(room.id);
       const showReveal = Boolean(updatedRoom.revealed) && updatedRoom.outcome !== 'cancelled';
@@ -356,6 +379,7 @@ export function useGame() {
 
     const updatedRoom = outcomeChanged ? { ...active.room, outcome } : active.room;
     const messages = chatUpdate.counterpartDeleted ? [] : [...(chat?.messages ?? []), ...chatUpdate.messages].slice(-chatWindow);
+    markChatSeen(room.id, side, messages, updatedRoom.chatHeads?.[side] ?? 0);
     update({
       room: updatedRoom,
       ...(outcomeChanged ? { rooms: upsertRoomSummary(active.rooms, toGameListItem(updatedRoom)) } : {}),
@@ -428,8 +452,32 @@ export function useGame() {
     return () => window.clearInterval(timer);
   }, []);
 
+  const handleBack = useEffectEvent(() => {
+    if (actionInProgress.current) return;
+    if (currentState.current.modal) closeModal();
+    else if (currentState.current.view === 'settings') void visit('profile');
+  });
+
+  useEffect(() => {
+    const back = state.telegram?.BackButton;
+    if (!back) return;
+    if (!state.modal && state.view !== 'settings') {
+      back.hide();
+      return;
+    }
+    back.onClick(handleBack);
+    back.show();
+    return () => {
+      back.offClick(handleBack);
+      back.hide();
+    };
+  }, [state.telegram, state.modal, state.view]);
+
+  void seenVersion;
+  const unread = unreadChatSides(state.room, (side) => state.room ? readSeenChat(state.room.id, side) : 0);
+
   return {
-    state, busy, toast,
+    state, busy, toast, unread,
     showModal, closeModal, announce,
     view: (view: View) => visit(view),
     side: (side: Side) => visit('chat', side),
@@ -444,7 +492,7 @@ export function useGame() {
     }),
     invite() {
       const room = requireRoom();
-      showModal({ kind: 'invite', code: room.code, url: new URL(room.invite, location.origin).href });
+      showModal({ kind: 'invite', code: room.code, url: new URL(room.invite, location.origin).href, title: room.title });
     },
     join: (code: string) => runAction(async () => {
       const { id } = await api<{ id: string }>('/join', 'POST', { code });
@@ -485,6 +533,7 @@ export function useGame() {
       }
       pendingCreatedRoom.current = null;
       closeModal();
+      triggerHaptic(currentState.current.telegram, 'light');
       announce('Игра создана');
     }),
     draw: () => runAction(async () => {
@@ -492,12 +541,14 @@ export function useGame() {
       await api(roomPath(id) + '/draw', 'POST');
       closeModal();
       await navigate('gift');
+      triggerHaptic(currentState.current.telegram, 'success');
     }),
     revealPairs: () => runAction(async () => {
       const { id } = requireRoom();
       await api(roomPath(id) + '/reveal', 'POST');
       closeModal();
       await navigate('gift');
+      triggerHaptic(currentState.current.telegram, 'success');
       announce('Пары раскрыты');
     }),
     saveThanks: (payload: { text: string; photo?: string }) => runAction(async () => {
@@ -513,6 +564,7 @@ export function useGame() {
         revealData,
       });
       closeModal();
+      triggerHaptic(currentState.current.telegram, 'success');
       announce('Благодарность отправлена');
     }),
     finish: (outcome: GameOutcome) => runAction(async () => {
@@ -541,17 +593,20 @@ export function useGame() {
       const { id } = requireRoom();
       const gift = await api<Gift>(roomPath(id) + '/gift');
       openedEnvelopes.current.add(id);
+      triggerHaptic(currentState.current.telegram, 'medium');
       update({ gift, reveal: true });
     }),
     status: (status: GiftStatus) => runAction(async () => {
       const { id } = requireRoom();
       await api(roomPath(id) + '/status', 'PUT', { status });
       await navigate('gift');
+      triggerHaptic(currentState.current.telegram, 'success');
       announce(status === 'bought' ? 'Покупка отмечена' : 'Получение отмечено');
     }),
     send: (value: string) => runAction(async () => {
       const { id } = requireRoom();
       await api(chatPath(id, currentState.current.side), 'POST', { text: value });
+      triggerHaptic(currentState.current.telegram, 'light');
       await refreshChat({ afterSend: true }).catch(() => {});
     }),
     readWishlist: (personal: boolean) => runAction(async () => {

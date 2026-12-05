@@ -26,7 +26,7 @@ export default function ModalView({ game }: { game: Game }) {
       break;
     case 'invite':
       title = t('Пригласить друзей');
-      contents = <InviteDialog code={modal.code} url={modal.url} onNotice={game.announce} />;
+      contents = <InviteDialog code={modal.code} url={modal.url} title={modal.title} telegram={game.state.telegram} onNotice={game.announce} />;
       break;
     case 'draw':
       title = t('Запустить жеребьёвку?');

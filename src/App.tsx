@@ -65,7 +65,7 @@ function MainView({ game, appearance }: { game: Game; appearance: Appearance }) 
     revealData={revealData} busy={game.busy} loading={viewLoading}
     onRoom={() => void game.view('room')} onOpen={game.openGift} onMessage={() => void game.side('giving')} onStatus={game.status}
     onThank={(thanks, santaName) => game.showModal({ kind: 'thanks', thanks, santaName })} />;
-  return <ChatPage key={room.id + ':' + side} room={room} chat={chat} side={side} busy={game.busy} loading={viewLoading}
+  return <ChatPage key={room.id + ':' + side} room={room} chat={chat} side={side} unread={game.unread} busy={game.busy} loading={viewLoading}
     onRoom={() => void game.view('room')} onSide={game.side} onSend={game.send} />;
 }
 
@@ -84,7 +84,10 @@ function Shell({ game, appearance }: { game: Game; appearance: Appearance }) {
         className="nav-button" data-action="view" data-value={key}
         aria-current={view === key ? 'page' : key === 'profile' && view === 'settings' ? 'location' : undefined}
         disabled={!room && ['room', 'gift', 'chat'].includes(key)} onClick={() => void game.view(key)}>
-        <span className="nav-icon"><Icon name={symbol} /></span><span>{t(label)}</span>
+        <span className="nav-icon">
+          <Icon name={symbol} />
+          {key === 'chat' && game.unread.any && <span className="unread-dot" aria-label={t('Новые сообщения')} />}
+        </span><span>{t(label)}</span>
       </button>)}</nav>
       <div className="side-footer">{config?.demo && <span className="demo-pill"><i /> {t('Локальное демо')}</span>}</div>
     </aside>
