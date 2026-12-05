@@ -34,19 +34,16 @@ function SignIn({ game }: { game: Game }) {
   const { config, failure } = game.state;
 
   return <main className="signin">
-    <div className="signin-topbar">
-      <LanguagePicker compact busy={game.busy} onChange={game.language} />
-    </div>
     <div className="signin-card panel">
+      <div className="signin-bar">
+        <span className="brand-mark signin-mark"><Icon name="gift" /></span>
+        <LanguagePicker compact busy={game.busy} onChange={game.language} />
+      </div>
       {failure ? <>
-        <Brand />
         <p>{failure}</p>
         <a className="button secondary" href="/">{t('Открыть игру снова')}</a>
       </> : <>
-        <div className="signin-head">
-          <span className="brand-mark signin-mark"><Icon name="gift" /></span>
-          <h1>{t('Тайный Санта')}</h1>
-        </div>
+        <h1>{t('Тайный Санта')}</h1>
         {config?.demo ? <>
           <p>{t('Выберите профиль, чтобы войти в демонстрационную комнату.')}</p>
           <div className="demo-options">{config.demoPlayers.map((player, index) =>
