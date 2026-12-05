@@ -13,11 +13,17 @@ export async function request<T>(path: string, token: string | null, language: L
 
   let response: Response;
   let data: unknown;
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 20000);
   try {
-    response = await fetch('/api' + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    response = await fetch('/api' + path, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal,
+    });
     data = await response.json();
   } catch {
     throw new Error(translate(language, 'Не удалось подключиться к игре. Проверьте интернет и попробуйте ещё раз.'));
+  } finally {
+    window.clearTimeout(timeout);
   }
   if (!response.ok) {
     const description = (data as { error?: string } | null)?.error;

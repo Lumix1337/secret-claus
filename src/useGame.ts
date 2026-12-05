@@ -6,10 +6,22 @@ import type { Chat, Config, Exclusion, GameDetails, GameListItem, GameModal, Gam
 
 const languageKey = 'santa.language';
 const sessionKey = 'santa.session';
+const sessionContextKey = 'santa.session.context';
 const roomKey = 'santa.room';
 const chatWindow = 100;
 
 const roomPath = (id: string) => '/rooms/' + id;
+
+async function telegramSessionContext(initData: string | undefined) {
+  if (!initData || !globalThis.crypto?.subtle) return null;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(initData));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function forgetSession() {
+  sessionStorage.removeItem(sessionKey);
+  sessionStorage.removeItem(sessionContextKey);
+}
 
 interface GameState {
   token: string | null;
@@ -79,8 +91,16 @@ export function useGame() {
     update({ modal: null, modalError: '' });
   }
 
+  function expireSession() {
+    forgetSession();
+    openedEnvelopes.current.clear();
+    update({ token: null, me: null, rooms: [], room: null, gift: null, chat: null, view: 'rooms',
+      reveal: false, modal: null, modalError: '', failure: text('Войдите в игру ещё раз.') });
+  }
+
   async function runAction(task: () => void | Promise<void>) {
     if (actionInProgress.current) return false;
+    const { token } = currentState.current;
     actionInProgress.current = true;
     setBusy(true);
     if (currentState.current.modalError) update({ modalError: '' });
@@ -88,6 +108,10 @@ export function useGame() {
       await task();
       return true;
     } catch (error) {
+      if (token && token === currentState.current.token && error instanceof ApiError && error.status === 401) {
+        expireSession();
+        return false;
+      }
       const message = error instanceof Error ? error.message : text('Сервер не смог выполнить запрос. Попробуйте ещё раз.');
       if (currentState.current.modal) update({ modalError: message });
       else announce(message);
@@ -127,10 +151,12 @@ export function useGame() {
     });
   }
 
-  async function startSession(data: { demo: number } | { initData: string }) {
+  async function startSession(data: { demo: number } | { initData: string }, context: string | null = null) {
     const locale = localStorage.getItem(languageKey) || undefined;
     const { token } = await api<{ token: string }>('/session', 'POST', { ...data, locale });
     sessionStorage.setItem(sessionKey, token);
+    if (context) sessionStorage.setItem(sessionContextKey, context);
+    else sessionStorage.removeItem(sessionContextKey);
     update({ token });
     await initializePlayer();
   }
@@ -153,7 +179,7 @@ export function useGame() {
       return true;
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401) throw error;
-      sessionStorage.removeItem(sessionKey);
+      forgetSession();
       update({ token: null });
       return false;
     }
@@ -164,10 +190,16 @@ export function useGame() {
       const config = await api<Config>('/config');
       update({ config });
       if (config.telegram) await initializeTelegram();
+      const initData = currentState.current.telegram?.initData;
+      const context = config.telegram ? await telegramSessionContext(initData) : null;
+      // A WebView session may survive a change of Telegram account.
+      if (config.telegram && (!context || sessionStorage.getItem(sessionContextKey) !== context)) {
+        forgetSession();
+        update({ token: null });
+      }
       if (currentState.current.token && await restoreSession()) return;
 
-      const initData = currentState.current.telegram?.initData;
-      if (initData) await startSession({ initData });
+      if (initData) await startSession({ initData }, context);
     } catch (error) {
       update({ failure: error instanceof Error ? error.message : text('Сервер не смог выполнить запрос. Попробуйте ещё раз.') });
     } finally {
@@ -217,7 +249,7 @@ export function useGame() {
   }
 
   const poll = useEffectEvent(async () => {
-    const { view, room, side, modal } = currentState.current;
+    const { view, room, side, modal, token } = currentState.current;
     if (!room || modal || document.hidden || actionInProgress.current || pollInProgress.current) return;
     pollInProgress.current = true;
     try {
@@ -235,7 +267,9 @@ export function useGame() {
       if (active.room !== room || active.view !== view || active.side !== side) return;
       if (active.modal || actionInProgress.current || document.hidden) return;
       update({ room: updatedRoom, chat });
-    } catch {
+    } catch (error) {
+      if (token && token === currentState.current.token && !actionInProgress.current &&
+          error instanceof ApiError && error.status === 401) expireSession();
       // The next refresh retries. Explicit actions show their own errors.
     } finally {
       pollInProgress.current = false;
@@ -340,7 +374,7 @@ export function useGame() {
     }),
     deleteProfile: () => runAction(async () => {
       await api('/profile', 'DELETE');
-      sessionStorage.removeItem(sessionKey);
+      forgetSession();
       openedEnvelopes.current.clear();
       update({ token: null, me: null, rooms: [], room: null, gift: null, chat: null, view: 'rooms', reveal: false });
       closeModal();

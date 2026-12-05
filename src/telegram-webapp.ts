@@ -27,8 +27,17 @@ export async function loadTelegram(t: Translate) {
   await new Promise<void>((resolve, reject) => {
     const script = document.createElement('script');
     script.src = 'https://telegram.org/js/telegram-web-app.js';
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error(t('Не удалось загрузить Telegram Mini App. Откройте игру ещё раз.')));
+    function fail() {
+      window.clearTimeout(timeout);
+      script.remove();
+      reject(new Error(t('Не удалось загрузить Telegram Mini App. Откройте игру ещё раз.')));
+    }
+    const timeout = window.setTimeout(fail, 12000);
+    script.onload = () => {
+      window.clearTimeout(timeout);
+      resolve();
+    };
+    script.onerror = fail;
     document.head.append(script);
   });
   return webApp();
