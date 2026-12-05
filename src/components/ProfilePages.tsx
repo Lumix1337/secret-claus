@@ -7,9 +7,9 @@ import { Icon } from './Icon';
 import { Avatar, Button } from './ui';
 
 const languages = [
-  ['ru', 'Русский', 'Привет'],
-  ['kk', 'Қазақша', 'Сәлем'],
-  ['en', 'English', 'Hello'],
+  ['ru', 'Русский'],
+  ['kk', 'Қазақша'],
+  ['en', 'English'],
 ] as const;
 const themes = [['pine', 'Тёмная'], ['red-white', 'Красно-белая']] as const;
 
@@ -86,7 +86,7 @@ export function LanguagePicker({ busy, onChange }: { busy: boolean; onChange: (l
     onPointerCancel={(event) => finishDrag(event, false)}
   >
     <span className="language-thumb" aria-hidden="true" />
-    {languages.map(([code, name, greeting], index) => {
+    {languages.map(([code, name], index) => {
       const selected = code === language;
       const highlighted = index === highlightedIndex;
       return <button
@@ -104,7 +104,6 @@ export function LanguagePicker({ busy, onChange }: { busy: boolean; onChange: (l
         onClick={() => { if (!didDrag.current && !selected) onChange(code); }}
       >
         <span className="language-name">{name}</span>
-        <span className="language-greeting">{greeting}</span>
       </button>;
     })}
   </div>;

@@ -445,16 +445,14 @@ textarea { resize: vertical; }
 }
 .language-picker.is-dragging .language-thumb { transition: none; }
 .language-option {
-  position: relative; z-index: 1; min-width: 0; min-height: 52px;
-  display: grid; justify-items: center; align-content: center; gap: 2px;
-  padding: 7px 6px; border: 0; border-radius: 10px; background: transparent;
+  position: relative; z-index: 1; min-width: 0; min-height: 46px;
+  display: grid; place-items: center;
+  padding: 8px 6px; border: 0; border-radius: 10px; background: transparent;
   color: var(--muted); transition: color .18s ease;
 }
 .language-option:hover:not(:disabled):not(.is-active) { color: var(--text); }
 .language-option.is-active { color: var(--on-accent); }
 .language-name { font-size: .92rem; font-weight: 700; line-height: 1.15; white-space: nowrap; }
-.language-greeting { font-size: .73rem; font-weight: 500; opacity: .78; line-height: 1.1; white-space: nowrap; }
-.language-option.is-active .language-greeting { opacity: .88; }
 .signin-card > .language-picker { margin-top: 16px; }
 .create-form { --create-amber: #e2bf85; gap: 15px; }
 .create-progress { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
@@ -672,7 +670,6 @@ textarea { resize: vertical; }
   .reveal-pair-row { gap: 6px; }
   .reveal-bridge { padding: 5px 7px; }
   .language-name { font-size: .85rem; }
-  .language-greeting { font-size: .7rem; }
 }
 @media (max-width: 360px) {
   .character-options:not([data-options="color"]) .character-option-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
