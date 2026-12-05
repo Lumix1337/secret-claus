@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { useText } from '../locale';
 import type { useGame } from '../useGame';
-import { CreateForm, Dialog, ExclusionsForm, InviteDialog, JoinForm } from './Dialogs';
+import { CreateForm, Dialog, EditRoomForm, ExclusionsForm, InviteDialog, JoinForm } from './Dialogs';
 import { CharacterForm, ThanksForm, WishlistForm } from './ProfileDialogs';
 import { Button } from './ui';
 
@@ -19,6 +19,11 @@ export default function ModalView({ game }: { game: Game }) {
     case 'create':
       title = t('Новая игра');
       contents = <CreateForm busy={busy} onCreate={game.create} />;
+      break;
+    case 'edit-room':
+      if (!room) return null;
+      title = t('Изменить игру');
+      contents = <EditRoomForm room={room} busy={busy} onSave={game.editRoom} />;
       break;
     case 'join':
       title = t('Вступить в игру');

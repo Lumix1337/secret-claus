@@ -461,3 +461,91 @@ test('organizer can reveal pairs after draw and recipients can thank their Santa
   await request(path + '/reveal', second.token, 'GET', undefined, 409);
   await request(path + '/reveal', second.token, 'POST', undefined, 409);
 });
+
+test('organizer can edit open rooms, scheduled auto-draw runs at drawAt, and join endpoint enforces rate limits', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'santa-autodraw-test-'));
+  const databasePath = join(directory, 'game.sqlite');
+  const server = makeServer({
+    databasePath, demo: true, token: 'notification-test', botUsername: 'test_bot',
+    rateLimits: { join: 3, session: 30, chat: 40 },
+  });
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port + '/api';
+
+  async function request(path, token, method = 'GET', body, status = 200) {
+    const response = await fetch(base + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const result = await response.json();
+    assert.equal(response.status, status, JSON.stringify(result));
+    return { result, headers: response.headers };
+  }
+
+  const [host, second, third] = await Promise.all([0, 1, 2].map(async (demo) => (await request('/session', null, 'POST', { demo })).result));
+  const now = Date.now();
+  const drawAt = new Date(now + 60000).toISOString();
+  const giftAt = new Date(now + 86400000 * 3).toISOString();
+
+  const { result: manualCreated } = await request('/rooms', host.token, 'POST', {
+    title: 'Ручная игра', budget: 5000, currency: 'RUB', drawAt, giftAt, autoDraw: false,
+  });
+  const { result: autoCreated } = await request('/rooms', host.token, 'POST', {
+    title: 'Автоигра', budget: 8000, currency: 'KZT', drawAt, giftAt, autoDraw: true,
+  });
+  const autoPath = '/rooms/' + autoCreated.id;
+  const { result: autoRoom } = await request(autoPath, host.token);
+  assert.equal(autoRoom.autoDraw, true);
+
+  await request('/join', second.token, 'POST', { code: autoRoom.code });
+  // Non-host cannot edit room details.
+  await request(autoPath, second.token, 'PATCH', {
+    title: 'Чужая правка', budget: 9000, currency: 'KZT', drawAt, giftAt, autoDraw: true,
+  }, 403);
+  // Host can edit room details before draw.
+  await request(autoPath, host.token, 'PATCH', {
+    title: 'Автоигра 2027', budget: 12000, currency: 'RUB',
+    drawAt, giftAt, drawDay: drawAt.slice(0, 10), giftDay: giftAt.slice(0, 10), autoDraw: true,
+  });
+  const { result: editedRoom } = await request(autoPath, host.token);
+  assert.equal(editedRoom.title, 'Автоигра 2027');
+  assert.equal(editedRoom.budget, 12000);
+  assert.equal(editedRoom.currency, 'RUB');
+
+  // At drawAt with only 2 players: auto-draw records failure notice and waits for a fix.
+  server.runScheduledDraws(now + 120000);
+  assert.equal((await request(autoPath, host.token)).result.drawn, false);
+  const dbBefore = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    const failedNotices = dbBefore.prepare("SELECT player FROM notices WHERE id LIKE 'autodraw-failed:%'").all();
+    assert.deepEqual(failedNotices.map(({ player }) => player), [host.player.id]);
+  } finally {
+    dbBefore.close();
+  }
+
+  // Joining a 3rd player resets autoDrawFailed so the next tick draws automatically.
+  await request('/join', third.token, 'POST', { code: autoRoom.code });
+  server.runScheduledDraws(now + 120000);
+  assert.equal((await request(autoPath, host.token)).result.drawn, true);
+  assert.equal((await request('/rooms/' + manualCreated.id, host.token)).result.drawn, false);
+  const gifts = await Promise.all([host, second, third].map(async ({ token }) => (await request(autoPath + '/gift', token)).result));
+  assert.equal(new Set(gifts.map(({ recipient }) => recipient.id)).size, 3);
+
+  // Room cannot be edited once drawn.
+  await request(autoPath, host.token, 'PATCH', {
+    title: 'Поздно менять', budget: 12000, currency: 'RUB', drawAt, giftAt, autoDraw: true,
+  }, 409);
+
+  // Rate limit triggers 429 with Retry-After on excessive /api/join attempts.
+  await request('/join', host.token, 'POST', { code: 'NOPE01' }, 404);
+  await request('/join', host.token, 'POST', { code: 'NOPE02' }, 404);
+  await request('/join', host.token, 'POST', { code: 'NOPE03' }, 404);
+  const limited = await request('/join', host.token, 'POST', { code: 'NOPE04' }, 429);
+  assert.ok(Number(limited.headers.get('Retry-After')) >= 1);
+});

@@ -32,7 +32,8 @@ export function openStore(path, demo) {
       title TEXT NOT NULL, budget INTEGER NOT NULL, currency TEXT NOT NULL,
       drawAt TEXT NOT NULL, giftAt TEXT NOT NULL, drawn INTEGER NOT NULL DEFAULT 0, drawDay TEXT, giftDay TEXT,
       outcome TEXT CHECK(outcome IN ('completed', 'cancelled')), requestId TEXT,
-      revealed INTEGER NOT NULL DEFAULT 0, revealedAt TEXT
+      revealed INTEGER NOT NULL DEFAULT 0, revealedAt TEXT,
+      autoDraw INTEGER NOT NULL DEFAULT 0, autoDrawFailed INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS members (
       room TEXT NOT NULL REFERENCES rooms(id), player TEXT NOT NULL REFERENCES players(id),
@@ -94,6 +95,8 @@ export function openStore(path, demo) {
     if (!roomColumns.has('requestId')) database.exec('ALTER TABLE rooms ADD COLUMN requestId TEXT');
     if (!roomColumns.has('revealed')) database.exec('ALTER TABLE rooms ADD COLUMN revealed INTEGER NOT NULL DEFAULT 0');
     if (!roomColumns.has('revealedAt')) database.exec('ALTER TABLE rooms ADD COLUMN revealedAt TEXT');
+    if (!roomColumns.has('autoDraw')) database.exec('ALTER TABLE rooms ADD COLUMN autoDraw INTEGER NOT NULL DEFAULT 0');
+    if (!roomColumns.has('autoDrawFailed')) database.exec('ALTER TABLE rooms ADD COLUMN autoDrawFailed INTEGER NOT NULL DEFAULT 0');
     database.exec('CREATE UNIQUE INDEX IF NOT EXISTS rooms_host_request ON rooms(host, requestId) WHERE requestId IS NOT NULL');
     const giftColumns = new Set(all('PRAGMA table_info(gifts)').map(({ name }) => name));
     if (!giftColumns.has('thanksText')) database.exec('ALTER TABLE gifts ADD COLUMN thanksText TEXT');
@@ -124,9 +127,9 @@ export function openStore(path, demo) {
 
   function createRoom(host, details, code = randomBytes(6).toString('hex').toUpperCase()) {
     const id = randomUUID();
-    run('INSERT INTO rooms(id, code, host, title, budget, currency, drawAt, giftAt, drawDay, giftDay, requestId) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    run('INSERT INTO rooms(id, code, host, title, budget, currency, drawAt, giftAt, drawDay, giftDay, requestId, autoDraw) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
       id, code, host, details.title, details.budget, details.currency, details.drawAt, details.giftAt,
-      details.drawDay ?? null, details.giftDay ?? null, details.requestId ?? null);
+      details.drawDay ?? null, details.giftDay ?? null, details.requestId ?? null, details.autoDraw ? 1 : 0);
     run('INSERT INTO members(room, player, wishlist) VALUES(?,?,NULL)', id, host);
     return id;
   }

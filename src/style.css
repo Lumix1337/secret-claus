@@ -459,6 +459,7 @@ textarea { resize: vertical; }
 .create-error { color: var(--coral); font-size: .85rem; }
 .create-actions { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
 .create-actions .outline { min-width: 76px; }
+.create-autodraw { min-height: 0; padding: 6px 0 0; }
 .character-editor { gap: 13px; }
 .character-editor-header { display: grid; grid-template-columns: minmax(92px, 36%) minmax(0, 1fr); gap: 13px; align-items: center; }
 .character-editor-name { display: grid; gap: 8px; min-width: 0; }

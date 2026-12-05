@@ -59,6 +59,18 @@ function initialDates() {
   return { today, draw, gift: localDay(day) };
 }
 
+function drawIso(day: string, today: string) {
+  return new Date(day + (day === today ? 'T23:59:00' : 'T12:00:00')).toISOString();
+}
+
+function openNativePicker(input: HTMLInputElement) {
+  try {
+    input.showPicker?.();
+  } catch {
+    // Mobile browsers and Safari open the native picker on click directly.
+  }
+}
+
 type InvalidField = 'title' | 'budget' | 'drawAt' | 'giftAt';
 
 export function CreateForm({ busy, onCreate }: { busy: boolean; onCreate: (details: GameDetails) => void }) {
@@ -67,6 +79,7 @@ export function CreateForm({ busy, onCreate }: { busy: boolean; onCreate: (detai
   const [requestId] = useState(createRequestId);
   const [draw, setDraw] = useState(defaults.draw);
   const [gift, setGift] = useState(defaults.gift);
+  const [autoDraw, setAutoDraw] = useState(true);
   const [step, setStep] = useState(1);
   const [error, setError] = useState<{ field: InvalidField; message: string } | null>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -118,17 +131,9 @@ export function CreateForm({ busy, onCreate }: { busy: boolean; onCreate: (detai
     }
     onCreate({
       title, budget, currency: data.get('currency') as Currency,
-      drawAt: new Date(drawDay + 'T00:00:00').toISOString(),
-      giftAt: new Date(giftDay + 'T23:59:59').toISOString(), drawDay, giftDay, requestId,
+      drawAt: drawIso(drawDay, defaults.today),
+      giftAt: new Date(giftDay + 'T23:59:59').toISOString(), drawDay, giftDay, autoDraw, requestId,
     });
-  }
-
-  function openPicker(input: HTMLInputElement) {
-    try {
-      input.showPicker?.();
-    } catch {
-      // Mobile browsers and Safari open the native picker on click directly.
-    }
   }
 
   const giftMin = draw.length === 10 && draw >= defaults.today ? draw : defaults.today;
@@ -164,7 +169,7 @@ export function CreateForm({ busy, onCreate }: { busy: boolean; onCreate: (detai
           </span>
           <input id="create-draw" className="date-picker-native" aria-describedby="draw-help"
             aria-invalid={error?.field === 'drawAt' || undefined} type="date" name="drawAt" min={defaults.today} required
-            value={draw} onClick={(event) => openPicker(event.currentTarget)} onChange={(event) => {
+            value={draw} onClick={(event) => openNativePicker(event.currentTarget)} onChange={(event) => {
               const next = event.currentTarget.value;
               setDraw(next);
               if (next.length === 10 && gift.length === 10 && gift < next) setGift(next);
@@ -181,8 +186,18 @@ export function CreateForm({ busy, onCreate }: { busy: boolean; onCreate: (detai
           </span>
           <input id="create-gift" className="date-picker-native" aria-describedby="gift-help"
             aria-invalid={error?.field === 'giftAt' || undefined} type="date" name="giftAt" min={giftMin} required
-            value={gift} onClick={(event) => openPicker(event.currentTarget)} onChange={(event) => setGift(event.currentTarget.value)} />
+            value={gift} onClick={(event) => openNativePicker(event.currentTarget)} onChange={(event) => setGift(event.currentTarget.value)} />
         </div>
+      </div>
+      <div className="setting-row create-autodraw">
+        <div className="setting-copy"><strong id="autodraw-title">{t('Автожеребьёвка')}</strong>
+          <small id="autodraw-help">{t('Запустить жеребьёвку автоматически в назначенную дату.')}</small>
+        </div>
+        <label className="switch" htmlFor="create-autodraw">
+          <input id="create-autodraw" type="checkbox" role="switch" aria-labelledby="autodraw-title" aria-describedby="autodraw-help"
+            checked={autoDraw} onChange={(event) => setAutoDraw(event.currentTarget.checked)} />
+          <span aria-hidden="true" />
+        </label>
       </div>
       <p className="create-error" role="alert" hidden={!error}>{error && step === 2 ? t(error.message) : ''}</p>
       <div className="create-actions">
@@ -190,6 +205,101 @@ export function CreateForm({ busy, onCreate }: { busy: boolean; onCreate: (detai
         <Button tone="primary" className="create-primary" type="submit" disabled={busy}>{t('Создать игру')}<Icon name="check" /></Button>
       </div>
     </section>
+  </form>;
+}
+
+export function EditRoomForm({ room, busy, onSave }: { room: Room; busy: boolean; onSave: (details: GameDetails) => void }) {
+  const { t, count, fullDate, language } = useText();
+  const [today] = useState(() => localDay(new Date()));
+  const [draw, setDraw] = useState(room.drawDay ?? localDay(new Date(room.drawAt)));
+  const [gift, setGift] = useState(room.giftDay ?? localDay(new Date(room.giftAt)));
+  const [autoDraw, setAutoDraw] = useState(Boolean(room.autoDraw));
+  const [error, setError] = useState<{ field: InvalidField; message: string } | null>(null);
+  const form = useRef<HTMLFormElement>(null);
+
+  function invalid(field: InvalidField, message: string) {
+    setError({ field, message });
+    form.current?.querySelector<HTMLElement>('[name="' + field + '"]')?.focus();
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const title = String(data.get('title') ?? '');
+    const amount = String(data.get('budget') ?? '').replace(/\s/g, '');
+    const digits = language === 'en' && /^\d{1,3}(,\d{3})+$/.test(amount) ? amount.replaceAll(',', '') : amount;
+    const budget = Number(digits);
+    if (!title.trim()) return invalid('title', 'Введите название игры.');
+    if (!/^\d+$/.test(digits) || budget < 1 || budget > 10000000) return invalid('budget', 'Введите целую сумму от 1 до 10 000 000.');
+    const drawDay = String(data.get('drawAt') ?? '');
+    const giftDay = String(data.get('giftAt') ?? '');
+    if (drawDay.length !== 10 || !form.current?.querySelector<HTMLInputElement>('#edit-draw')?.validity.valid) {
+      return invalid('drawAt', 'Выберите сегодняшнюю или более позднюю дату.');
+    }
+    if (giftDay.length !== 10 || !form.current?.querySelector<HTMLInputElement>('#edit-gift')?.validity.valid || giftDay < drawDay) {
+      return invalid('giftAt', 'Выберите дату вручения в день жеребьёвки или позже.');
+    }
+    onSave({
+      title, budget, currency: data.get('currency') as Currency,
+      drawAt: drawIso(drawDay, today),
+      giftAt: new Date(giftDay + 'T23:59:59').toISOString(), drawDay, giftDay, autoDraw,
+    });
+  }
+
+  const giftMin = draw.length === 10 && draw >= today ? draw : today;
+
+  return <form ref={form} className="create-form" data-form="edit-room" noValidate onSubmit={submit}
+    onInput={(event) => { if (event.target instanceof HTMLInputElement && event.target.name === error?.field) setError(null); }}>
+    <label className="create-field">{t('Название игры')}<input name="title" maxLength={70} required defaultValue={room.title}
+      aria-invalid={error?.field === 'title' || undefined} placeholder={t('Например, Семейный Санта')} /></label>
+    <div className="create-budget">
+      <label className="create-field">{t('Бюджет на подарок')}<input name="budget" inputMode="numeric" maxLength={12} required defaultValue={String(room.budget)}
+        aria-invalid={error?.field === 'budget' || undefined} placeholder={count(10000)} /></label>
+      <label className="create-field">{t('Валюта')}<select name="currency" defaultValue={room.currency}>
+        <option value="KZT">₸ KZT</option><option value="RUB">₽ RUB</option>
+        <option value="USD">$ USD</option><option value="EUR">€ EUR</option>
+      </select></label>
+    </div>
+    <div className="create-field create-date">
+      <label htmlFor="edit-draw">{t('Дата жеребьёвки')}</label>
+      <div className="date-picker-box">
+        <span className="date-picker-value" aria-hidden="true">
+          <span>{draw.length === 10 ? fullDate(draw) : t('Выберите дату')}</span>
+          <Icon name="calendar" />
+        </span>
+        <input id="edit-draw" className="date-picker-native" aria-invalid={error?.field === 'drawAt' || undefined}
+          type="date" name="drawAt" min={today} required value={draw}
+          onClick={(event) => openNativePicker(event.currentTarget)} onChange={(event) => {
+            const next = event.currentTarget.value;
+            setDraw(next);
+            if (next.length === 10 && gift.length === 10 && gift < next) setGift(next);
+          }} />
+      </div>
+    </div>
+    <div className="create-field create-date">
+      <label htmlFor="edit-gift">{t('Дата вручения')}</label>
+      <div className="date-picker-box">
+        <span className="date-picker-value" aria-hidden="true">
+          <span>{gift.length === 10 ? fullDate(gift) : t('Выберите дату')}</span>
+          <Icon name="calendar" />
+        </span>
+        <input id="edit-gift" className="date-picker-native" aria-invalid={error?.field === 'giftAt' || undefined}
+          type="date" name="giftAt" min={giftMin} required value={gift}
+          onClick={(event) => openNativePicker(event.currentTarget)} onChange={(event) => setGift(event.currentTarget.value)} />
+      </div>
+    </div>
+    <div className="setting-row create-autodraw">
+      <div className="setting-copy"><strong id="edit-autodraw-title">{t('Автожеребьёвка')}</strong>
+        <small id="edit-autodraw-help">{t('Запустить жеребьёвку автоматически в назначенную дату.')}</small>
+      </div>
+      <label className="switch" htmlFor="edit-autodraw">
+        <input id="edit-autodraw" type="checkbox" role="switch" aria-labelledby="edit-autodraw-title" aria-describedby="edit-autodraw-help"
+          checked={autoDraw} onChange={(event) => setAutoDraw(event.currentTarget.checked)} />
+        <span aria-hidden="true" />
+      </label>
+    </div>
+    <p className="create-error" role="alert" hidden={!error}>{error ? t(error.message) : ''}</p>
+    <Button tone="primary" className="create-primary" type="submit" disabled={busy}>{t('Сохранить изменения')}<Icon name="check" /></Button>
   </form>;
 }
 
