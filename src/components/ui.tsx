@@ -12,9 +12,61 @@ export function Button({ tone = 'secondary', className = '', type = 'button', ..
   return <button type={type} className={('button ' + tone + ' ' + className).trim()} {...props} />;
 }
 
+const santaPixels = [
+  '.....ooooo......',
+  '....orhhrrroo...',
+  '...orhrrrrsowwo.',
+  '..orhrrrrssowdo.',
+  '..oowwwwwwwwooo.',
+  '.oowwwwwwwwwddo.',
+  '..ooffffffffoo..',
+  '..offoffffoffo..',
+  '..ofbffbbffbfo..',
+  '.oowwwwwwwwwwoo.',
+  '.owwwdwwwwdwwwo.',
+  '..owwwwwwwwwwo..',
+  '..odwwwwwwwwdo..',
+  '...odwwwwwwdo...',
+  '....ooddddoo....',
+  '......oooo......',
+];
+
+const santaColors: Record<string, string> = {
+  o: 'var(--logo-ink)',
+  r: 'var(--logo-hat)',
+  h: 'var(--logo-hat-hi)',
+  s: 'var(--logo-hat-shadow)',
+  w: 'var(--logo-white)',
+  d: 'var(--logo-shade)',
+  f: 'var(--logo-face)',
+  b: 'var(--logo-cheek)',
+};
+
+const santaRects = santaPixels.flatMap((row, y) => {
+  const spans: { x: number; y: number; width: number; fill: string }[] = [];
+  for (let x = 0; x < row.length; ) {
+    const ch = row[x];
+    if (ch === '.') {
+      x++;
+      continue;
+    }
+    let end = x + 1;
+    while (end < row.length && row[end] === ch) end++;
+    spans.push({ x, y, width: end - x, fill: santaColors[ch] });
+    x = end;
+  }
+  return spans;
+});
+
+export function SantaLogo() {
+  return <svg className="santa-logo" viewBox="0 0 16 16" shapeRendering="crispEdges" aria-hidden="true">
+    {santaRects.map((rect, index) => <rect key={index} x={rect.x} y={rect.y} width={rect.width} height={1} fill={rect.fill} />)}
+  </svg>;
+}
+
 export function Brand() {
   const { t } = useText();
-  return <div className="brand"><span className="brand-mark"><Icon name="gift" /></span><span>{t('Тайный Санта')}</span></div>;
+  return <div className="brand"><span className="brand-mark"><SantaLogo /></span><span>{t('Тайный Санта')}</span></div>;
 }
 
 export function Empty({ title, description, children }: { title: string; description?: string; children?: ReactNode }) {

@@ -6,7 +6,7 @@ import { useGame } from './useGame';
 import type { View } from './types';
 import { Icon, type IconName } from './components/Icon';
 import { Snow } from './components/Snow';
-import { Avatar, Brand, Button, Splash } from './components/ui';
+import { Avatar, Brand, Button, SantaLogo, Splash } from './components/ui';
 import { RoomsPage, RoomPage } from './components/GamePages';
 import { ChatPage, GiftPage } from './components/ExchangePages';
 import { LanguagePicker, ProfilePage, SettingsPage } from './components/ProfilePages';
@@ -36,7 +36,7 @@ function SignIn({ game }: { game: Game }) {
   return <main className="signin">
     <div className="signin-card panel">
       <div className="signin-bar">
-        <span className="brand-mark signin-mark"><Icon name="gift" /></span>
+        <span className="brand-mark signin-mark"><SantaLogo /></span>
         <LanguagePicker compact busy={game.busy} onChange={game.language} />
       </div>
       {failure ? <>

@@ -100,8 +100,22 @@ a { color: var(--accent); }
 .sidebar { position: sticky; z-index: 3; top: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; padding: 22px 14px 18px; background: var(--side); border-right: 1px solid var(--line); }
 .brand { display: flex; gap: 10px; align-items: center; font-weight: 720; letter-spacing: -.035em; font-size: 1.12rem; white-space: nowrap; }
 .sidebar > .brand { padding: 0 8px; }
-.brand-mark { display: grid; place-items: center; flex: 0 0 auto; width: 34px; height: 34px; border-radius: 11px; color: var(--on-accent); background: var(--accent); }
-.brand-mark .icon { width: 19px; height: 19px; }
+.brand-mark {
+  --logo-ink: #241914;
+  --logo-hat: #d7be92;
+  --logo-hat-hi: #f2e1be;
+  --logo-hat-shadow: #a5895d;
+  --logo-white: #fbf2de;
+  --logo-shade: #d6c29d;
+  --logo-face: #efd3ab;
+  --logo-cheek: #c88760;
+  display: grid; place-items: center; flex: 0 0 auto; width: 38px; height: 38px; padding: 4px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: linear-gradient(145deg, #214647, #142f30);
+  box-shadow: 0 3px 10px #06181959;
+}
+.brand-mark .santa-logo { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
 .sidebar nav { display: grid; gap: 6px; margin-top: 38px; }
 .nav-button { width: 100%; display: flex; gap: 11px; align-items: center; min-height: 46px; padding: 7px 11px; text-align: left; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--muted); font-size: .93rem; font-weight: 600; }
 .nav-icon { position: relative; display: grid; width: 25px; height: 25px; place-items: center; flex: 0 0 auto; font-size: 17px; }
@@ -548,8 +562,7 @@ textarea { resize: vertical; }
 }
 .signin-card { position: relative; z-index: 3; padding: clamp(20px, 5vw, 32px); width: min(440px, 100%); display: grid; gap: 14px; }
 .signin-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-.signin-mark { width: 38px; height: 38px; border-radius: 12px; }
-.signin-mark .icon { width: 20px; height: 20px; }
+.signin-mark { width: 44px; height: 44px; padding: 5px; border-radius: 13px; }
 .signin-card h1 { margin: 2px 0 0; font-size: clamp(2rem, 5vw, 2.65rem); }
 .signin-actions { display: grid; gap: 10px; margin-top: 4px; }
 .google-btn { width: 100%; justify-content: center; gap: 10px; min-height: 46px; background: #fff; color: #1f1f1f; border-color: #d8d8d8; font-weight: 650; }
@@ -573,6 +586,19 @@ textarea { resize: vertical; }
 #toast.shown { transform: translate(-50%, 0); opacity: 1; }
 
 [data-theme="red-white"] body { background: var(--bg); }
+[data-theme="red-white"] .brand-mark {
+  --logo-ink: #3b2022;
+  --logo-hat: #c6283d;
+  --logo-hat-hi: #eb4b5e;
+  --logo-hat-shadow: #8e1828;
+  --logo-white: #ffffff;
+  --logo-shade: #ebd5d3;
+  --logo-face: #fcd7bc;
+  --logo-cheek: #e46368;
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+  background: linear-gradient(145deg, #fff6f5, #f6dedc);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 14%, transparent);
+}
 [data-theme="red-white"] :is(.signin, .profile-hero, .envelope, .reveal-hero) { background: radial-gradient(ellipse at 20% 15%, var(--panel-light), var(--panel) 80%); }
 [data-theme="red-white"] .reveal-santa-card { box-shadow: 0 5px 14px color-mix(in srgb, var(--accent-hover) 14%, transparent); }
 [data-theme="red-white"] .envelope-back {

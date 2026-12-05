@@ -15,6 +15,7 @@ function acceptsGzip(header = '') {
 
 function assetFor(path) {
   if (path === '/') return { filename: 'index.html', type: 'text/html' };
+  if (path === '/favicon.svg') return { filename: 'favicon.svg', type: 'image/svg+xml' };
   if (/^\/fonts\/[\w-]+\.woff2$/.test(path)) return { filename: path.slice(1), type: 'font/woff2' };
   const extension = path.match(/^\/assets\/[\w.-]+\.(js|css)$/)?.[1];
   if (extension) return { filename: path.slice(1), type: extension === 'js' ? 'text/javascript' : 'text/css' };
