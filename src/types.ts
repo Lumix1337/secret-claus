@@ -70,6 +70,7 @@ export interface Room extends GameDetails {
   thanksUpdatedAt?: string | null;
   wishlistUpdatedAt?: string | null;
   chatHeads?: { giving: number; receiving: number } | null;
+  santaBought?: boolean;
   outcome: GameOutcome | null;
   code: string;
   invite: string;
@@ -120,6 +121,7 @@ export interface Message {
 export interface Chat {
   canSend: boolean;
   messages: Message[];
+  otherHead?: number;
   outcome?: GameOutcome;
   counterpartDeleted?: true;
 }

@@ -97,6 +97,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
   }
   const inviteLink = (code) => token ? 'https://t.me/' + botUsername + '?start=i_' + code : '/?invite=' + code;
   const RATE_WINDOW = 60000;
+  const RATE_MAX_BUCKETS = 10000;
   const rateBuckets = new Map();
 
   function checkRate(bucket, key, limit) {
@@ -105,6 +106,12 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
     const id = bucket + ':' + key;
     let entry = rateBuckets.get(id);
     if (!entry || entry.resetAt <= now) {
+      if (!entry && rateBuckets.size >= RATE_MAX_BUCKETS) {
+        for (const [existingKey, existingEntry] of rateBuckets) {
+          if (existingEntry.resetAt <= now) rateBuckets.delete(existingKey);
+        }
+        if (rateBuckets.size >= RATE_MAX_BUCKETS) rateBuckets.delete(rateBuckets.keys().next().value);
+      }
       entry = { count: 0, resetAt: now + RATE_WINDOW };
       rateBuckets.set(id, entry);
     }
@@ -117,7 +124,10 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
 
   function clientIp(request) {
     const forwarded = request.headers['x-forwarded-for'];
-    if (typeof forwarded === 'string' && forwarded.trim()) return forwarded.split(',')[0].trim();
+    if (typeof forwarded === 'string') {
+      const last = forwarded.split(',').map((part) => part.trim()).filter(Boolean).at(-1);
+      if (last) return last;
+    }
     return request.socket?.remoteAddress ?? 'local';
   }
 
@@ -202,17 +212,19 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
     const thanksUpdatedAt = revealed ? (get('SELECT MAX(thanksAt) AS latest FROM gifts WHERE room = ?', id)?.latest ?? null) : null;
     const wishlistUpdatedAt = drawn ? (get('SELECT MAX(wishlistUpdatedAt) AS latest FROM members WHERE room = ?', id)?.latest ?? null) : null;
     let chatHeads = null;
+    let santaBought = false;
     if (drawn && outcome !== 'cancelled') {
       const givingHead = get(`SELECT COALESCE(MAX(messages.id), 0) AS latest FROM messages
         WHERE room = ? AND giver = ? AND side = 'receiving'`, id, me.id)?.latest ?? 0;
-      const incomingGift = get('SELECT giver FROM gifts WHERE room = ? AND recipient = ?', id, me.id);
+      const incomingGift = get('SELECT giver, bought FROM gifts WHERE room = ? AND recipient = ?', id, me.id);
+      santaBought = Boolean(incomingGift?.bought);
       const receivingHead = incomingGift ? (get(`SELECT COALESCE(MAX(messages.id), 0) AS latest FROM messages
         WHERE room = ? AND giver = ? AND side = 'giving'`, id, incomingGift.giver)?.latest ?? 0) : 0;
       chatHeads = { giving: givingHead, receiving: receivingHead };
     }
     return {
       id, title, budget, currency, drawAt, giftAt, drawDay, giftDay,
-      drawn: Boolean(drawn), autoDraw: Boolean(autoDraw), revealed: Boolean(revealed), revealedAt: revealedAt ?? null, thanksUpdatedAt, wishlistUpdatedAt, chatHeads,
+      drawn: Boolean(drawn), autoDraw: Boolean(autoDraw), revealed: Boolean(revealed), revealedAt: revealedAt ?? null, thanksUpdatedAt, wishlistUpdatedAt, chatHeads, santaBought,
       outcome, host, hostId: room.host,
       code, invite: inviteLink(code),
       participants: roster.map((player) => ({ ...displayPlayer(player), ready: Boolean(player.ready) })),
@@ -265,6 +277,7 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
     if (path === '/api/profile/notifications' && method === 'PUT') return writeJson(({ enabled }) => {
       demand(typeof enabled === 'boolean', 400, 'Выберите настройки уведомлений.');
       run('UPDATE players SET notifyPrefs = ? WHERE id = ?', JSON.stringify({ enabled }), me.id);
+      if (!enabled) run('UPDATE notices SET done = 1 WHERE player = ? AND done = 0 AND (due <= ? OR attempts > 0)', me.id, Date.now());
       return { ok: true };
     });
     if (path === '/api/profile/wishlist' && method === 'PUT') return writeJson((body) => {
@@ -328,7 +341,19 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
         WHERE room = ? AND giver = ? AND id > ? ORDER BY id DESC LIMIT 100`, id, gift.giver, after)
         .reverse().map((message) => ({ id: message.id, mine: message.side === side, text: message.text, sentAt: message.sentAt }));
       if (!sync) return messages;
+      let otherHead = 0;
+      if (room.outcome !== 'cancelled') {
+        if (side === 'giving') {
+          const incomingGift = get('SELECT giver FROM gifts WHERE room = ? AND recipient = ?', id, me.id);
+          otherHead = incomingGift ? (get(`SELECT COALESCE(MAX(messages.id), 0) AS latest FROM messages
+            WHERE room = ? AND giver = ? AND side = 'giving'`, id, incomingGift.giver)?.latest ?? 0) : 0;
+        } else {
+          otherHead = get(`SELECT COALESCE(MAX(messages.id), 0) AS latest FROM messages
+            WHERE room = ? AND giver = ? AND side = 'receiving'`, id, me.id)?.latest ?? 0;
+        }
+      }
       return { canSend, messages,
+        ...(otherHead ? { otherHead } : {}),
         ...(room.outcome ? { outcome: room.outcome } : {}),
         ...(counterpartDeleted ? { counterpartDeleted: true } : {}),
       };
@@ -434,7 +459,10 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       const room = roomFor(id, me);
       demandOpen(room);
       demand(['bought', 'received'].includes(status), 400, 'Выберите статус подарка.');
-      giftFor(room, me, status === 'bought' ? 'giving' : 'receiving');
+      const gift = giftFor(room, me, status === 'bought' ? 'giving' : 'receiving');
+      const counterpart = status === 'bought' ? gift.recipient : gift.giver;
+      demand(!get('SELECT deleted FROM players WHERE id = ?', counterpart).deleted, 409,
+        status === 'bought' ? 'Получатель удалил профиль.' : 'Ваш Санта удалил профиль.');
       if (status === 'bought') run('UPDATE gifts SET bought = 1 WHERE room = ? AND giver = ?', room.id, me.id);
       else run('UPDATE gifts SET received = 1 WHERE room = ? AND recipient = ?', room.id, me.id);
       return { ok: true };
