@@ -10,10 +10,11 @@ function shuffle(values, choose) {
 }
 
 export function drawNames(playerIds, exclusions, choose = randomInt) {
+  if (playerIds.length < 2) return null;
   const excludedRecipients = new Map(playerIds.map((id) => [id, new Set([id])]));
   for (const [first, second] of exclusions) {
-    excludedRecipients.get(first).add(second);
-    excludedRecipients.get(second).add(first);
+    excludedRecipients.get(first)?.add(second);
+    excludedRecipients.get(second)?.add(first);
   }
   const recipientsByGiver = new Map(playerIds.map((giver) => {
     const excluded = excludedRecipients.get(giver);

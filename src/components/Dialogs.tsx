@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createRequestId } from '../game-state';
 import { useText } from '../locale';
 import type { Currency, Exclusion, GameDetails, Room } from '../types';
 import { Icon } from './Icon';
@@ -39,7 +40,9 @@ export function JoinForm({ code, busy, onJoin }: { code?: string; busy: boolean;
     event.preventDefault();
     onJoin(String(new FormData(event.currentTarget).get('code') ?? ''));
   }}>
-    <label>{t('Код приглашения')}<input name="code" maxLength={30} required defaultValue={code} placeholder={t('Например, SNOW26')} /></label>
+    <label>{t('Код приглашения')}<input name="code" maxLength={30} required defaultValue={code}
+      autoCorrect="off" autoCapitalize="characters" spellCheck={false} enterKeyHint="done"
+      placeholder={t('Например, SNOW26')} /></label>
     <Button tone="primary" type="submit" disabled={busy}>{t('Вступить')}</Button>
   </form>;
 }
@@ -58,8 +61,9 @@ function initialDates() {
 type InvalidField = 'title' | 'budget' | 'drawAt' | 'giftAt';
 
 export function CreateForm({ busy, onCreate }: { busy: boolean; onCreate: (details: GameDetails) => void }) {
-  const { t, count, date, language } = useText();
+  const { t, count, fullDate, language } = useText();
   const [defaults] = useState(initialDates);
+  const [requestId] = useState(createRequestId);
   const [draw, setDraw] = useState(defaults.draw);
   const [gift, setGift] = useState(defaults.gift);
   const [step, setStep] = useState(1);
@@ -114,19 +118,29 @@ export function CreateForm({ busy, onCreate }: { busy: boolean; onCreate: (detai
     onCreate({
       title, budget, currency: data.get('currency') as Currency,
       drawAt: new Date(drawDay + 'T00:00:00').toISOString(),
-      giftAt: new Date(giftDay + 'T23:59:59').toISOString(), drawDay, giftDay,
+      giftAt: new Date(giftDay + 'T23:59:59').toISOString(), drawDay, giftDay, requestId,
     });
   }
+
+  function openPicker(input: HTMLInputElement) {
+    try {
+      input.showPicker?.();
+    } catch {
+      // Mobile browsers and Safari open the native picker on click directly.
+    }
+  }
+
+  const giftMin = draw.length === 10 && draw >= defaults.today ? draw : defaults.today;
 
   return <form ref={form} className="create-form" data-form="create" data-step={step} noValidate onSubmit={submit}
     onInput={(event) => { if (event.target instanceof HTMLInputElement && event.target.name === error?.field) setError(null); }}>
     <div className="create-progress" aria-hidden="true"><span /><span /></div>
     <section className="create-step" data-create-step="1" hidden={step !== 1}>
       <div className="create-step-head"><p>{t('Шаг 1 из 2')}</p><h3 tabIndex={-1}>{t('Название и бюджет')}</h3></div>
-      <label className="create-field">{t('Название игры')}<input name="title" maxLength={70} required
+      <label className="create-field">{t('Название игры')}<input name="title" maxLength={70} required enterKeyHint="next"
         aria-invalid={error?.field === 'title' || undefined} placeholder={t('Например, Семейный Санта')} /></label>
       <div className="create-budget">
-        <label className="create-field">{t('Бюджет на подарок')}<input name="budget" inputMode="numeric" maxLength={12} required
+        <label className="create-field">{t('Бюджет на подарок')}<input name="budget" inputMode="numeric" maxLength={12} required enterKeyHint="next"
           aria-invalid={error?.field === 'budget' || undefined} placeholder={count(10000)} aria-describedby="budget-help" /></label>
         <label className="create-field">{t('Валюта')}<select name="currency">
           <option value="KZT">₸ KZT</option><option value="RUB">₽ RUB</option>
@@ -140,20 +154,34 @@ export function CreateForm({ busy, onCreate }: { busy: boolean; onCreate: (detai
     <section className="create-step" data-create-step="2" hidden={step !== 2}>
       <div className="create-step-head"><p>{t('Шаг 2 из 2')}</p><h3 tabIndex={-1}>{t('Когда играем?')}</h3></div>
       <div className="create-field create-date">
-        <div className="create-date-label"><label htmlFor="create-draw">{t('Дата жеребьёвки')}</label>
-          <output htmlFor="create-draw" id="create-draw-display">{draw.length === 10 ? date('', draw) : ''}</output>
-        </div>
+        <label htmlFor="create-draw">{t('Дата жеребьёвки')}</label>
         <small id="draw-help">{t('День, когда вы планируете распределить получателей.')}</small>
-        <input id="create-draw" aria-describedby="draw-help" aria-invalid={error?.field === 'drawAt' || undefined}
-          type="date" name="drawAt" min={defaults.today} required value={draw} onChange={(event) => setDraw(event.currentTarget.value)} />
+        <div className="date-picker-box">
+          <span className="date-picker-value" aria-hidden="true">
+            <span>{draw.length === 10 ? fullDate(draw) : t('Выберите дату')}</span>
+            <Icon name="calendar" />
+          </span>
+          <input id="create-draw" className="date-picker-native" aria-describedby="draw-help"
+            aria-invalid={error?.field === 'drawAt' || undefined} type="date" name="drawAt" min={defaults.today} required
+            value={draw} onClick={(event) => openPicker(event.currentTarget)} onChange={(event) => {
+              const next = event.currentTarget.value;
+              setDraw(next);
+              if (next.length === 10 && gift.length === 10 && gift < next) setGift(next);
+            }} />
+        </div>
       </div>
       <div className="create-field create-date">
-        <div className="create-date-label"><label htmlFor="create-gift">{t('Дата вручения')}</label>
-          <output htmlFor="create-gift" id="create-gift-display">{gift.length === 10 ? date('', gift) : ''}</output>
-        </div>
+        <label htmlFor="create-gift">{t('Дата вручения')}</label>
         <small id="gift-help">{t('Когда будете обмениваться подарками.')}</small>
-        <input id="create-gift" aria-describedby="gift-help" aria-invalid={error?.field === 'giftAt' || undefined}
-          type="date" name="giftAt" min={defaults.today} required value={gift} onChange={(event) => setGift(event.currentTarget.value)} />
+        <div className="date-picker-box">
+          <span className="date-picker-value" aria-hidden="true">
+            <span>{gift.length === 10 ? fullDate(gift) : t('Выберите дату')}</span>
+            <Icon name="calendar" />
+          </span>
+          <input id="create-gift" className="date-picker-native" aria-describedby="gift-help"
+            aria-invalid={error?.field === 'giftAt' || undefined} type="date" name="giftAt" min={giftMin} required
+            value={gift} onClick={(event) => openPicker(event.currentTarget)} onChange={(event) => setGift(event.currentTarget.value)} />
+        </div>
       </div>
       <p className="create-error" role="alert" hidden={!error}>{error && step === 2 ? t(error.message) : ''}</p>
       <div className="create-actions">
@@ -193,8 +221,8 @@ export function ExclusionsForm({ room, busy, onChange }: {
   room: Room; busy: boolean; onChange: (method: 'PUT' | 'DELETE', exclusion: Exclusion) => void;
 }) {
   const { t } = useText();
-  const people = room.participants;
-  const name = (id: string) => people.find((person) => person.id === id)?.name;
+  const people = room.participants.filter((person) => !person.deleted);
+  const name = (id: string) => room.participants.find((person) => person.id === id)?.name;
   const options = people.map(({ id, name }) => <option value={id} key={id}>{name}</option>);
   return <>
     <p>{t('Выберите двух участников, которые не должны дарить подарки друг другу.')}</p>
@@ -210,8 +238,8 @@ export function ExclusionsForm({ room, busy, onChange }: {
       onChange('PUT', { first: String(fields.get('first')), second: String(fields.get('second')) });
     }}>
       <div className="fields">
-        <label>{t('Первый игрок')}<select name="first">{options}</select></label>
-        <label>{t('Второй игрок')}<select name="second">{options}</select></label>
+        <label>{t('Первый игрок')}<select name="first" defaultValue={people[0]?.id}>{options}</select></label>
+        <label>{t('Второй игрок')}<select name="second" defaultValue={people[1]?.id}>{options}</select></label>
       </div>
       <Button tone="primary" type="submit" disabled={busy}>{t('Добавить исключение')}</Button>
     </form> : <p>{t('Сначала пригласите ещё одного игрока.')}</p>}

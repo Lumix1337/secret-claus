@@ -34,7 +34,12 @@ function SignIn({ game }: { game: Game }) {
             <Avatar {...player.avatar} />{player.name}
           </Button>,
         )}</div>
-      </> : <p>{t('Откройте игру через бота в Telegram, чтобы войти.')}</p>}
+      </> : <>
+        <p>{t('Откройте игру через бота в Telegram, чтобы войти.')}</p>
+        {config?.botUsername && <a className="button primary" href={'https://t.me/' + config.botUsername} target="_blank" rel="noopener noreferrer">
+          {t('Открыть бота в Telegram')}
+        </a>}
+      </>}
       <LanguagePicker busy={game.busy} onChange={game.language} />
     </>}
   </div></main>;

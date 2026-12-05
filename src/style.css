@@ -386,8 +386,13 @@ textarea { resize: vertical; }
 .create-budget { display: grid; grid-template-columns: minmax(0, 2fr) minmax(100px, 1fr); gap: 9px; }
 .create-hint { margin-top: -7px; }
 .create-date input { min-inline-size: 0; }
-.create-date-label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 9px; align-items: baseline; }
-.create-date-label output { color: var(--create-amber); font-size: .85rem; }
+.date-picker-box { position: relative; min-height: 48px; display: flex; align-items: center; border: 1px solid #5c7268; border-radius: 8px; background: #102d2e; color: var(--text); }
+.date-picker-box:hover { border-color: var(--accent); }
+.date-picker-box:has(:focus-visible) { outline: 2px solid var(--gold); outline-offset: 3px; }
+.date-picker-box:has([aria-invalid]) { border-color: var(--coral); }
+.date-picker-value { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; font-size: 16px; font-weight: 500; pointer-events: none; }
+.date-picker-value .icon { color: var(--create-amber); }
+.date-picker-native { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 .create-primary { min-height: 48px; justify-content: center; font-size: .93rem; }
 .create-error { color: var(--coral); font-size: .85rem; }
 .create-actions { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
@@ -499,7 +504,7 @@ textarea { resize: vertical; }
 [data-theme="red-white"] .character-preview::before { background: var(--line); }
 [data-theme="red-white"] .switch span { background: var(--panel-light); border-color: var(--control-line); }
 [data-theme="red-white"] .switch input:checked + span { background: var(--accent); border-color: var(--accent); }
-[data-theme="red-white"] :is(input, textarea, select) { background: var(--panel); border-color: var(--control-line); }
+[data-theme="red-white"] :is(input, textarea, select, .date-picker-box) { background: var(--panel); border-color: var(--control-line); }
 [data-theme="red-white"] input::placeholder { color: var(--muted); }
 [data-theme="red-white"] .bubble.mine { background: var(--panel-selected); }
 [data-theme="red-white"] .bubble small { color: var(--muted); }

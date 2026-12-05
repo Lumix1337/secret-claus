@@ -130,7 +130,7 @@ export function GiftPage({ room, gift, reveal, busy, loading, onRoom, onOpen, on
           : <Button tone="primary" data-action="side" data-value="giving" onClick={onMessage}>{t('Написать получателю')}</Button>}
       </section>
       <div className="gift-support">
-        <section className="panel details gift-details"><h2>{t('Вишлист получателя')}</h2><Wishes wishlist={wishlist} /></section>
+        {!recipient.deleted && <section className="panel details gift-details"><h2>{t('Вишлист получателя')}</h2><Wishes wishlist={wishlist} /></section>}
         <GiftStatuses gift={gift} gameClosed={Boolean(room.outcome)} busy={busy} onStatus={onStatus} />
       </div>
     </div>

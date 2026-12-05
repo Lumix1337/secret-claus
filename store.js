@@ -31,7 +31,7 @@ export function openStore(path, demo) {
       id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, host TEXT NOT NULL REFERENCES players(id),
       title TEXT NOT NULL, budget INTEGER NOT NULL, currency TEXT NOT NULL,
       drawAt TEXT NOT NULL, giftAt TEXT NOT NULL, drawn INTEGER NOT NULL DEFAULT 0, drawDay TEXT, giftDay TEXT,
-      outcome TEXT CHECK(outcome IN ('completed', 'cancelled'))
+      outcome TEXT CHECK(outcome IN ('completed', 'cancelled')), requestId TEXT
     );
     CREATE TABLE IF NOT EXISTS members (
       room TEXT NOT NULL REFERENCES rooms(id), player TEXT NOT NULL REFERENCES players(id),
@@ -89,6 +89,8 @@ export function openStore(path, demo) {
     if (!roomColumns.has('drawDay')) database.exec('ALTER TABLE rooms ADD COLUMN drawDay TEXT');
     if (!roomColumns.has('giftDay')) database.exec('ALTER TABLE rooms ADD COLUMN giftDay TEXT');
     if (!roomColumns.has('outcome')) database.exec("ALTER TABLE rooms ADD COLUMN outcome TEXT CHECK(outcome IN ('completed', 'cancelled'))");
+    if (!roomColumns.has('requestId')) database.exec('ALTER TABLE rooms ADD COLUMN requestId TEXT');
+    database.exec('CREATE UNIQUE INDEX IF NOT EXISTS rooms_host_request ON rooms(host, requestId) WHERE requestId IS NOT NULL');
   });
 
   function player(identity, telegram, name, avatar) {
@@ -112,8 +114,9 @@ export function openStore(path, demo) {
 
   function createRoom(host, details, code = randomBytes(6).toString('hex').toUpperCase()) {
     const id = randomUUID();
-    run('INSERT INTO rooms(id, code, host, title, budget, currency, drawAt, giftAt, drawDay, giftDay) VALUES(?,?,?,?,?,?,?,?,?,?)',
-      id, code, host, details.title, details.budget, details.currency, details.drawAt, details.giftAt, details.drawDay ?? null, details.giftDay ?? null);
+    run('INSERT INTO rooms(id, code, host, title, budget, currency, drawAt, giftAt, drawDay, giftDay, requestId) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+      id, code, host, details.title, details.budget, details.currency, details.drawAt, details.giftAt,
+      details.drawDay ?? null, details.giftDay ?? null, details.requestId ?? null);
     run('INSERT INTO members VALUES(?,?,NULL)', id, host);
     return id;
   }

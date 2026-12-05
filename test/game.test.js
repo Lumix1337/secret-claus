@@ -285,3 +285,47 @@ test('invited players can complete an anonymous exchange with the organizer', as
     activeDb.close();
   }
 });
+
+test('room creation is idempotent per host requestId and public config exposes only botUsername', async (t) => {
+  const server = makeServer({ databasePath: ':memory:', demo: true, token: 'secret-token', botUsername: 'secret_claus_bot' });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port + '/api';
+
+  async function request(path, token, method = 'GET', body, status = 200) {
+    const response = await fetch(base + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const result = await response.json();
+    assert.equal(response.status, status, JSON.stringify(result));
+    return result;
+  }
+
+  const config = await request('/config');
+  assert.equal(config.botUsername, 'secret_claus_bot');
+  assert.equal(Object.hasOwn(config, 'token'), false);
+
+  const [firstHost, secondHost] = await Promise.all([0, 1].map((demo) => request('/session', null, 'POST', { demo })));
+  const drawAt = new Date(Date.now() + 86400000).toISOString();
+  const giftAt = new Date(Date.now() + 86400000 * 2).toISOString();
+  const payload = {
+    title: 'Повторное создание', budget: 15000, currency: 'KZT',
+    drawAt, giftAt, drawDay: drawAt.slice(0, 10), giftDay: giftAt.slice(0, 10),
+    requestId: 'create-retry-key-001',
+  };
+
+  await request('/rooms', firstHost.token, 'POST', { ...payload, requestId: 'bad key!' }, 400);
+  const created = await request('/rooms', firstHost.token, 'POST', payload);
+  const retried = await request('/rooms', firstHost.token, 'POST', payload);
+  assert.equal(retried.id, created.id);
+
+  const rooms = await request('/rooms', firstHost.token);
+  assert.equal(rooms.filter((room) => room.id === created.id).length, 1);
+  assert.equal(rooms.filter((room) => room.title === 'Повторное создание').length, 1);
+
+  const otherHostRoom = await request('/rooms', secondHost.token, 'POST', payload);
+  assert.notEqual(otherHostRoom.id, created.id);
+});

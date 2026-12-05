@@ -32,6 +32,7 @@ export type ProfileChanges = Pick<Player, 'name' | 'avatar'>;
 export interface Config {
   demo: boolean;
   telegram: boolean;
+  botUsername?: string;
   demoPlayers: Pick<Player, 'name' | 'avatar'>[];
 }
 
@@ -43,6 +44,7 @@ export interface GameDetails {
   giftAt: string;
   drawDay?: string | null;
   giftDay?: string | null;
+  requestId?: string;
 }
 
 export interface GameListItem extends GameDetails {
