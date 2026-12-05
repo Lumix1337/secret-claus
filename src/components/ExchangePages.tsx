@@ -39,6 +39,7 @@ interface GiftProps {
   gift: Gift | null;
   reveal: boolean;
   busy: boolean;
+  loading: boolean;
   onRoom: () => void;
   onOpen: () => void;
   onMessage: () => void;
@@ -78,7 +79,7 @@ function GiftStatuses({ gift, gameClosed, busy, onStatus }: Pick<GiftProps, 'bus
   </section>;
 }
 
-export function GiftPage({ room, gift, reveal, busy, onRoom, onOpen, onMessage, onStatus }: GiftProps) {
+export function GiftPage({ room, gift, reveal, busy, loading, onRoom, onOpen, onMessage, onStatus }: GiftProps) {
   const { t, date, money } = useText();
   const recipientName = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
@@ -90,6 +91,10 @@ export function GiftPage({ room, gift, reveal, busy, onRoom, onOpen, onMessage, 
       <Button onClick={onRoom}>{t('Вернуться в комнату')}</Button>
     </Empty></>;
   }
+  if (loading && !gift) return <>{heading}<section className="panel envelope envelope-intro">
+    <p role="status">{t('Загружаем конверт…')}</p>
+    <EnvelopeArt />
+  </section></>;
   if (!gift) {
     return <>{heading}<div className="gift-layout"><section className="panel envelope envelope-intro">
       {room.drawn ? <>
@@ -132,8 +137,8 @@ export function GiftPage({ room, gift, reveal, busy, onRoom, onOpen, onMessage, 
   </>;
 }
 
-export function ChatPage({ room, chat, side, busy, onRoom, onSide, onSend }: {
-  room: Room; chat: Chat | null; side: Side; busy: boolean;
+export function ChatPage({ room, chat, side, busy, loading, onRoom, onSide, onSend }: {
+  room: Room; chat: Chat | null; side: Side; busy: boolean; loading: boolean;
   onRoom: () => void; onSide: (side: Side) => void; onSend: (text: string) => Promise<boolean>;
 }) {
   const { t, language } = useText();
@@ -158,8 +163,8 @@ export function ChatPage({ room, chat, side, busy, onRoom, onSide, onSend }: {
   }
 
   const heading = <RoomHeading title={t('Сообщения')} roomTitle={room.title} />;
-  if (!room.drawn || !chat) {
-    const cancelledBeforeDraw = !room.drawn && Boolean(room.outcome);
+  if (!room.drawn) {
+    const cancelledBeforeDraw = Boolean(room.outcome);
     return <>{heading}
       <Empty title={t(cancelledBeforeDraw ? 'Игра отменена' : 'Сообщения откроются после жеребьёвки')}
         description={cancelledBeforeDraw ? undefined : t('Здесь можно уточнить детали подарка у получателя или ответить своему Санте.')}>
@@ -179,14 +184,16 @@ export function ChatPage({ room, chat, side, busy, onRoom, onSide, onSend }: {
       const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
       follow.current = scrollHeight - scrollTop - clientHeight < 48;
     }}>
-      {chat.messages.length ? chat.messages.map((message) => <div key={message.id} className={message.mine ? 'bubble mine' : 'bubble'}>
+      {!chat ? <p className="chat-empty">{t(loading ? 'Загружаем сообщения…' : 'Не удалось загрузить сообщения.')}</p>
+        : chat.messages.length ? chat.messages.map((message) => <div key={message.id} className={message.mine ? 'bubble mine' : 'bubble'}>
         <p>{message.text}</p><small>{clock.format(new Date(message.sentAt))}</small>
       </div>) : <p className="chat-empty">{t('Здесь пока тихо. Можно начать с вопроса о подарке.')}</p>}
     </div>
-    {chat.canSend && !room.outcome ? <form className="send" data-form="chat" onSubmit={submit}>
+    {chat && (chat.canSend && !room.outcome ? <form className="send" data-form="chat" onSubmit={submit}>
       <input ref={field} name="text" aria-label={t('Сообщение')} required maxLength={1500} placeholder={t('Сообщение…')}
         value={draft} onChange={(event) => setDraft(event.currentTarget.value)} />
       <Button tone="primary" type="submit" disabled={busy}>{t('Отправить')}</Button>
-    </form> : <p className="chat-closed">{t(room.outcome ? 'Чат доступен только для чтения.' : 'Участник удалил профиль.')}</p>}
+    </form> : <p className="chat-closed">{t(room.outcome ? 'Чат доступен только для чтения.' : 'Участник удалил профиль.')}</p>)}
+    {!chat && !loading && <Button onClick={() => onSide(side)}>{t('Повторить загрузку')}</Button>}
   </div></>;
 }

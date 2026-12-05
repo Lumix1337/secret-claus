@@ -33,6 +33,7 @@ interface GameState {
   rooms: GameListItem[];
   room: Room | null;
   view: View;
+  viewLoading: boolean;
   side: Side;
   gift: Gift | null;
   reveal: boolean;
@@ -46,7 +47,7 @@ interface GameState {
 function initialState(): GameState {
   return {
     token: sessionStorage.getItem(sessionKey), language: normalizeLanguage(localStorage.getItem(languageKey)),
-    config: null, notifications: false, me: null, rooms: [], room: null, view: 'rooms',
+    config: null, notifications: false, me: null, rooms: [], room: null, view: 'rooms', viewLoading: false,
     gift: null, reveal: false, side: 'giving', chat: null, modal: null, modalError: '', loading: true, failure: '',
   };
 }
@@ -57,6 +58,7 @@ export function useGame() {
   const currentState = useRef(state);
   const [busy, setBusy] = useState(false);
   const actionInProgress = useRef(false);
+  const navigation = useRef<AbortController | null>(null);
   const pollInProgress = useRef(false);
   const openedEnvelopes = useRef(new Set<string>());
   const [toast, setToast] = useState('');
@@ -69,13 +71,19 @@ export function useGame() {
   }
 
   const text = (value: string) => translate(currentState.current.language, value);
-  const api = <T,>(path: string, method?: string, body?: object) => {
+  const api = <T,>(path: string, method?: string, body?: object, signal?: AbortSignal) => {
     const { token, language } = currentState.current;
-    return request<T>(path, token, language, method, body);
+    return request<T>(path, token, language, method, body, signal);
   };
-  const readRoom = (id: string) => api<Room>(roomPath(id) + '?summary=1');
+  const readRoom = (id: string, signal?: AbortSignal) => api<Room>(roomPath(id) + '?summary=1', 'GET', undefined, signal);
   const chatPath = (id: string, side: Side) => roomPath(id) + '/chat?side=' + side;
-  const readChat = (id: string, side: Side, after = 0) => api<Chat>(chatPath(id, side) + '&sync=1&after=' + after);
+  const readChat = (id: string, side: Side, after = 0, signal?: AbortSignal) =>
+    api<Chat>(chatPath(id, side) + '&sync=1&after=' + after, 'GET', undefined, signal);
+
+  function cancelNavigation() {
+    navigation.current?.abort();
+    navigation.current = null;
+  }
 
   function announce(message: string) {
     setToast(text(message));
@@ -92,15 +100,20 @@ export function useGame() {
   }
 
   function expireSession() {
+    cancelNavigation();
     forgetSession();
     openedEnvelopes.current.clear();
     update({ token: null, me: null, rooms: [], room: null, gift: null, chat: null, view: 'rooms',
-      reveal: false, modal: null, modalError: '', failure: text('Войдите в игру ещё раз.') });
+      reveal: false, modal: null, modalError: '', viewLoading: false, failure: text('Войдите в игру ещё раз.') });
   }
 
   async function runAction(task: () => void | Promise<void>) {
     if (actionInProgress.current) return false;
     const { token } = currentState.current;
+    if (navigation.current) {
+      cancelNavigation();
+      update({ viewLoading: false });
+    }
     actionInProgress.current = true;
     setBusy(true);
     if (currentState.current.modalError) update({ modalError: '' });
@@ -209,48 +222,93 @@ export function useGame() {
 
   useEffect(() => {
     void boot();
-    return () => window.clearTimeout(toastTimer.current);
+    return () => {
+      cancelNavigation();
+      window.clearTimeout(toastTimer.current);
+    };
   }, []);
 
-  async function navigate(view: View, side = currentState.current.side) {
-    const { room } = currentState.current;
-    const patch: Partial<GameState> = { view, side, reveal: false };
-    if (view === 'profile') patch.me = await api<Profile>('/profile?summary=1');
-    if (view === 'rooms') patch.rooms = await api<GameListItem[]>('/rooms');
-    if (room && (view === 'room' || view === 'chat' || view === 'gift')) {
-      const updatedRoom = await readRoom(room.id);
-      patch.room = updatedRoom;
-      if (view === 'chat') patch.chat = updatedRoom.drawn ? await readChat(room.id, side) : null;
-      if (view === 'gift') {
-        const showOpenedEnvelope = updatedRoom.drawn && updatedRoom.outcome !== 'cancelled' && openedEnvelopes.current.has(room.id);
-        patch.gift = showOpenedEnvelope ? await api<Gift>(roomPath(room.id) + '/gift') : null;
+  async function readView(view: View, room: Room | null, side: Side, signal?: AbortSignal): Promise<Partial<GameState>> {
+    if (view === 'profile') return { me: await api<Profile>('/profile?summary=1', 'GET', undefined, signal) };
+    if (view === 'rooms') return { rooms: await api<GameListItem[]>('/rooms', 'GET', undefined, signal) };
+    if (!room || view === 'settings') return {};
+    if (view === 'chat' && room.drawn) {
+      const chat = await readChat(room.id, side, 0, signal);
+      return { chat, room: chat.outcome ? { ...room, outcome: chat.outcome } : room };
+    }
+    const updatedRoom = await readRoom(room.id, signal);
+    const patch: Partial<GameState> = { room: updatedRoom };
+    if (view === 'chat') patch.chat = updatedRoom.drawn ? await readChat(room.id, side, 0, signal) : null;
+    if (view === 'gift') {
+      const showOpenedEnvelope = updatedRoom.drawn && updatedRoom.outcome !== 'cancelled' && openedEnvelopes.current.has(room.id);
+      patch.gift = showOpenedEnvelope ? await api<Gift>(roomPath(room.id) + '/gift', 'GET', undefined, signal) : null;
+    }
+    return patch;
+  }
+
+  async function navigate(view: View) {
+    const { room, side } = currentState.current;
+    const patch = await readView(view, room, side);
+    update({ ...patch, view, reveal: false });
+  }
+
+  async function visit(view: View, side = currentState.current.side) {
+    if (actionInProgress.current) return;
+    const previous = currentState.current;
+    if (navigation.current && previous.view === view && previous.side === side) return;
+    cancelNavigation();
+    if (view === 'settings') {
+      update({ view, side, reveal: false, viewLoading: false });
+      return;
+    }
+
+    const controller = new AbortController();
+    navigation.current = controller;
+    const switchingChat = view === 'chat' && (previous.view !== 'chat' || previous.side !== side);
+    const returningToEnvelope = view === 'gift' && previous.room?.drawn &&
+      previous.room.outcome !== 'cancelled' && openedEnvelopes.current.has(previous.room.id);
+    update({
+      view, side, reveal: false, viewLoading: view === 'chat' || Boolean(returningToEnvelope),
+      ...(switchingChat ? { chat: null } : {}),
+      ...(view === 'gift' && previous.view !== 'gift' ? { gift: null } : {}),
+    });
+    try {
+      const patch = await readView(view, previous.room, side, controller.signal);
+      if (navigation.current === controller) update({ ...patch, viewLoading: false });
+    } catch (error) {
+      if (navigation.current !== controller) return;
+      if (error instanceof ApiError && error.status === 401) expireSession();
+      else announce(error instanceof Error ? error.message : 'Сервер не смог выполнить запрос. Попробуйте ещё раз.');
+    } finally {
+      if (navigation.current === controller) {
+        navigation.current = null;
+        if (currentState.current.viewLoading) update({ viewLoading: false });
       }
     }
-    update(patch);
   }
 
   async function refreshChat({ afterSend = false } = {}) {
     const { room, side, chat } = currentState.current;
-    if (!room || !chat) return;
-    const chatUpdate = await readChat(room.id, side, chat.messages.at(-1)?.id);
+    if (!room) return;
+    const chatUpdate = await readChat(room.id, side, chat?.messages.at(-1)?.id);
     // The player may have switched conversations while the request was in flight.
     const active = currentState.current;
     if (active.room?.id !== room.id || active.view !== 'chat' || active.side !== side || active.chat !== chat) return;
-    if (!afterSend && actionInProgress.current) return;
+    if (!afterSend && (actionInProgress.current || navigation.current)) return;
 
     const { outcome } = chatUpdate;
     const outcomeChanged = outcome !== undefined && outcome !== active.room.outcome;
-    const sendAccessChanged = chatUpdate.canSend !== chat.canSend || chatUpdate.counterpartDeleted !== chat.counterpartDeleted;
+    const sendAccessChanged = chatUpdate.canSend !== chat?.canSend || chatUpdate.counterpartDeleted !== chat?.counterpartDeleted;
     if (!sendAccessChanged && !chatUpdate.messages.length && !outcomeChanged) return;
 
     const updatedRoom = outcomeChanged ? { ...active.room, outcome } : active.room;
-    const messages = chatUpdate.counterpartDeleted ? [] : [...chat.messages, ...chatUpdate.messages].slice(-chatWindow);
+    const messages = chatUpdate.counterpartDeleted ? [] : [...(chat?.messages ?? []), ...chatUpdate.messages].slice(-chatWindow);
     update({ room: updatedRoom, chat: { ...chatUpdate, messages } });
   }
 
   const poll = useEffectEvent(async () => {
     const { view, room, side, modal, token } = currentState.current;
-    if (!room || modal || document.hidden || actionInProgress.current || pollInProgress.current) return;
+    if (!room || modal || document.hidden || actionInProgress.current || navigation.current || pollInProgress.current) return;
     pollInProgress.current = true;
     try {
       if (view === 'chat' && room.drawn) {
@@ -265,7 +323,7 @@ export function useGame() {
       const chat = view === 'chat' && drawJustFinished ? await readChat(room.id, side) : currentState.current.chat;
       const active = currentState.current;
       if (active.room !== room || active.view !== view || active.side !== side) return;
-      if (active.modal || actionInProgress.current || document.hidden) return;
+      if (active.modal || actionInProgress.current || navigation.current || document.hidden) return;
       update({ room: updatedRoom, chat });
     } catch (error) {
       if (token && token === currentState.current.token && !actionInProgress.current &&
@@ -284,9 +342,9 @@ export function useGame() {
   return {
     state, busy, toast,
     showModal, closeModal, announce,
-    view: (view: View) => runAction(() => navigate(view)),
-    side: (side: Side) => runAction(() => navigate('chat', side)),
-    room: (id: string) => runAction(() => selectRoom(id)),
+    view: (view: View) => visit(view),
+    side: (side: Side) => visit('chat', side),
+    room: (id: string) => currentState.current.room?.id === id ? visit('room') : runAction(() => selectRoom(id)),
     demo: (demo: number) => runAction(() => startSession({ demo })),
     language: (locale: Language) => runAction(async () => {
       if (localStorage.getItem(languageKey) === locale) return;
