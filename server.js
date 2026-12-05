@@ -1,29 +1,19 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { drawNames } from './draw.js';
 import { demoPlayers, openStore } from './store.js';
 import { botRequest, safeEqual, verifyTelegram } from './telegram.js';
-import { JPEG_PREFIX, MAX_PHOTO_CHARS } from './public/wishlist-photo.js';
-import { normalizeLanguage, translate } from './public/i18n.js';
-import { characterChoices } from './public/character-choices.js';
+import { JPEG_PREFIX, MAX_PHOTO_CHARS } from './shared/wishlist-limits.ts';
+import { normalizeLanguage, translate } from './shared/i18n.ts';
+import { characterChoices } from './shared/character-choices.ts';
+import { staticAssets } from './static-assets.js';
 
 const DAY = 86400000;
 const WISHLIST_LIMIT = 32768 + 12 * MAX_PHOTO_CHARS;
-const assets = Object.fromEntries([
-  ['/', 'index.html', 'text/html'],
-  ['/app.js', 'app.js', 'text/javascript'],
-  ['/art.js', 'art.js', 'text/javascript'],
-  ['/character-choices.js', 'character-choices.js', 'text/javascript'],
-  ['/icons.js', 'icons.js', 'text/javascript'],
-  ['/snow.js', 'snow.js', 'text/javascript'],
-  ['/wishlist-photo.js', 'wishlist-photo.js', 'text/javascript'],
-  ['/i18n.js', 'i18n.js', 'text/javascript'],
-  ...['roboto-latin', 'roboto-cyrillic', 'roboto-cyrillic-ext', 'barlow-condensed-latin', 'roboto-condensed-cyrillic', 'roboto-condensed-cyrillic-ext']
-    .map((font) => ['/fonts/' + font + '.woff2', 'fonts/' + font + '.woff2', 'font/woff2']),
-  ['/style.css', 'style.css', 'text/css'],
-].map(([route, filename, type]) => [route, { filename, type }]));
+const frontend = new URL('./dist/', import.meta.url);
+const serveAsset = staticAssets(frontend);
 
 function demand(condition, status, message) {
   if (!condition) throw Object.assign(new Error(message), { status });
@@ -115,8 +105,9 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
   }
 
   function ownWishlist(id, me) {
-    const { wishlist } = get('SELECT wishlist FROM members WHERE room = ? AND player = ?', id, me.id);
-    return JSON.parse(wishlist ?? me.defaults);
+    const { wishlist } = get(`SELECT COALESCE(members.wishlist, players.defaults) AS wishlist
+      FROM members JOIN players ON players.id = members.player WHERE members.room = ? AND members.player = ?`, id, me.id);
+    return JSON.parse(wishlist);
   }
 
   function giftFor(room, me, side) {
@@ -171,19 +162,28 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       run('UPDATE players SET locale = ? WHERE id = ?', locale, me.id);
       return { ok: true };
     });
+    if (path === '/api/profile/wishlist' && method === 'PUT') return writeJson((body) => {
+      run('UPDATE players SET defaults = ? WHERE id = ?', JSON.stringify(cleanWishlist(body)), me.id);
+      return { ok: true };
+    }, WISHLIST_LIMIT);
     if (path === '/api/profile') {
-      if (method === 'GET') return { ...displayPlayer(me), wishlist: JSON.parse(me.defaults), locale: me.locale };
-      if (method === 'PUT') return writeJson((body) => {
+      if (method === 'GET') {
+        const profile = { ...displayPlayer(me), locale: me.locale };
+        if (new URL(request.url, 'http://local').searchParams.get('summary') === '1') return profile;
+        return { ...profile, wishlist: JSON.parse(get('SELECT defaults FROM players WHERE id = ?', me.id).defaults) };
+      }
+      if (method === 'PUT' || method === 'PATCH') return writeJson((body) => {
         const name = field(body.name, 40);
         const { hero, color, accessory } = body.avatar ?? {};
         const validAvatar = Object.entries({ hero, color, accessory }).every(([group, value]) =>
           typeof value === 'string' && Object.hasOwn(characterChoices[group], value));
         demand(name && validAvatar, 400, 'Укажите имя и настройки персонажа.');
-        const defaults = cleanWishlist(body.wishlist);
-        run('UPDATE players SET name = ?, avatar = ?, defaults = ? WHERE id = ?',
-          name, JSON.stringify({ hero, color, accessory }), JSON.stringify(defaults), me.id);
+        const avatar = JSON.stringify({ hero, color, accessory });
+        if (method === 'PATCH') run('UPDATE players SET name = ?, avatar = ? WHERE id = ?', name, avatar, me.id);
+        else run('UPDATE players SET name = ?, avatar = ?, defaults = ? WHERE id = ?', name, avatar,
+          JSON.stringify(cleanWishlist(body.wishlist)), me.id);
         return { ok: true };
-      }, WISHLIST_LIMIT);
+      }, method === 'PUT' ? WISHLIST_LIMIT : undefined);
       if (method === 'DELETE') return write(() => {
         run('DELETE FROM sessions WHERE player = ?', me.id);
         run('DELETE FROM notices WHERE player = ?', me.id);
@@ -301,17 +301,25 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       });
       if (action === 'chat' && ['GET', 'POST'].includes(method)) {
         const room = roomFor(id, me);
-        const side = new URL(request.url, 'http://local').searchParams.get('side');
+        const params = new URL(request.url, 'http://local').searchParams;
+        const side = params.get('side');
         demand(['giving', 'receiving'].includes(side), 400, 'Выберите диалог.');
         const gift = giftFor(room, me, side);
+        const other = side === 'giving' ? gift.recipient : gift.giver;
         if (method === 'GET') {
-          return all('SELECT id, side, text, sentAt FROM messages WHERE room = ? AND giver = ? ORDER BY id DESC LIMIT 100', id, gift.giver)
+          const sync = params.get('sync') === '1';
+          const after = sync ? Number(params.get('after') ?? 0) : 0;
+          demand(Number.isSafeInteger(after) && after >= 0, 400, 'Выберите диалог.');
+          const canSend = sync ? !get('SELECT deleted FROM players WHERE id = ?', other).deleted : true;
+          if (!canSend) return { canSend, messages: [] };
+          const messages = all(`SELECT id, side, text, sentAt FROM messages
+            WHERE room = ? AND giver = ? AND id > ? ORDER BY id DESC LIMIT 100`, id, gift.giver, after)
             .reverse().map((message) => ({ id: message.id, mine: message.side === side, text: message.text, sentAt: message.sentAt }));
+          return sync ? { canSend, messages } : messages;
         }
         return writeJson((body) => {
           const text = field(body.text, 1500);
           demand(text, 400, 'Введите сообщение.');
-          const other = side === 'giving' ? gift.recipient : gift.giver;
           demand(!get('SELECT deleted FROM players WHERE id = ?', other).deleted, 409, 'Участник удалил свой профиль.');
           run('INSERT INTO messages(room, giver, side, text, sentAt) VALUES(?,?,?,?,?)',
             id, gift.giver, side, text, new Date().toISOString());
@@ -352,12 +360,8 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
       response.setHeader('X-Content-Type-Options', 'nosniff');
       response.setHeader('Referrer-Policy', 'no-referrer');
       response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data: blob:; base-uri 'none'; object-src 'none'; form-action 'self'");
-      const asset = assets[pathname];
-      if (asset && request.method === 'GET') {
-        response.setHeader('Content-Type', asset.type.startsWith('text/') ? asset.type + '; charset=utf-8' : asset.type);
-        response.end(readFileSync(new URL('./public/' + asset.filename, import.meta.url)));
-        return;
-      }
+      const staticResponse = serveAsset(pathname, request, response);
+      if (staticResponse && await staticResponse) return;
       response.setHeader('Content-Type', 'application/json; charset=utf-8');
       response.setHeader('Cache-Control', 'no-store');
       if (pathname === '/telegram/webhook' && request.method === 'POST' && token && webhookSecret) {
@@ -400,12 +404,13 @@ export function makeServer({ databasePath = ':memory:', demo = false, token, bot
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { HOST = '127.0.0.1', PORT = '3000', TELEGRAM_BOT_TOKEN: token, TELEGRAM_BOT_USERNAME: botUsername,
     TELEGRAM_WEBHOOK_SECRET: webhookSecret, PUBLIC_URL: publicUrl, DEMO_MODE, DATABASE_PATH } = process.env;
-  const demo = DEMO_MODE === undefined ? !token : DEMO_MODE === '1';
+  const demo = DEMO_MODE === '1' || process.argv.includes('--demo');
   if (demo && (HOST !== '127.0.0.1' || token)) throw new Error('Демо-режим предназначен для локального запуска без токена.');
   if (!demo && (!token || !/^[a-zA-Z0-9_]+$/.test(botUsername ?? '') || !/^[a-zA-Z0-9_-]{16,256}$/.test(webhookSecret ?? ''))) {
     throw new Error('Укажите токен, username бота без @ и webhook secret длиной от 16 символов.');
   }
   if (!demo && URL.parse(publicUrl ?? '')?.protocol !== 'https:') throw new Error('Укажите PUBLIC_URL с HTTPS.');
+  if (!demo && !existsSync(new URL('index.html', frontend))) throw new Error('Соберите интерфейс командой npm run build.');
   makeServer({ databasePath: DATABASE_PATH || (demo ? './data/demo.sqlite' : './data/game.sqlite'), demo, token, botUsername, webhookSecret, publicUrl })
     .listen(Number(PORT), HOST, () => console.log('Тайный Санта: http://' + HOST + ':' + PORT + (demo ? ' (локальное демо)' : '')));
 }

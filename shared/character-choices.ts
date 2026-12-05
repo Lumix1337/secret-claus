@@ -8,4 +8,7 @@ export const characterChoices = {
     none: 'Без аксессуара', scarf: 'Шарф', hat: 'Колпак', glasses: 'Очки',
     mustache: 'Усы', bow: 'Бабочка', earmuffs: 'Наушники', crown: 'Корона',
   },
-};
+} as const;
+
+export type CharacterGroup = keyof typeof characterChoices;
+export type Look = { [Group in CharacterGroup]: keyof typeof characterChoices[Group] };

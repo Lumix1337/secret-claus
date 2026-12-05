@@ -26,6 +26,7 @@ export function openStore(path, demo) {
     CREATE TABLE IF NOT EXISTS sessions (
       hash TEXT PRIMARY KEY, player TEXT NOT NULL REFERENCES players(id), expires INTEGER NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS sessions_player ON sessions(player);
     CREATE TABLE IF NOT EXISTS rooms (
       id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, host TEXT NOT NULL REFERENCES players(id),
       title TEXT NOT NULL, budget INTEGER NOT NULL, currency TEXT NOT NULL,
@@ -35,6 +36,7 @@ export function openStore(path, demo) {
       room TEXT NOT NULL REFERENCES rooms(id), player TEXT NOT NULL REFERENCES players(id),
       wishlist TEXT, PRIMARY KEY(room, player)
     );
+    CREATE INDEX IF NOT EXISTS members_player ON members(player);
     CREATE TABLE IF NOT EXISTS exclusions (
       room TEXT NOT NULL, first TEXT NOT NULL, second TEXT NOT NULL,
       PRIMARY KEY(room, first, second),
@@ -58,6 +60,7 @@ export function openStore(path, demo) {
       id TEXT PRIMARY KEY, room TEXT NOT NULL REFERENCES rooms(id), player TEXT NOT NULL REFERENCES players(id),
       text TEXT NOT NULL, due INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0
     );
+    CREATE INDEX IF NOT EXISTS pending_notices ON notices(due) WHERE done = 0;
     CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY);
   `);
 
@@ -100,7 +103,8 @@ export function openStore(path, demo) {
   }
 
   function authenticate(token) {
-    return get(`SELECT players.* FROM players JOIN sessions ON players.id = sessions.player
+    return get(`SELECT players.id, players.name, players.avatar, players.deleted, players.locale
+      FROM players JOIN sessions ON players.id = sessions.player
       WHERE sessions.hash = ? AND sessions.expires > ? AND players.deleted = 0`, sessionHash(token), Date.now());
   }
 

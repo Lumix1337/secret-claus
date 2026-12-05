@@ -1,4 +1,8 @@
-const messages = {
+export type Language = 'ru' | 'kk' | 'en';
+type MessageValues = Record<string, string | number>;
+export type Translate = (text: string, values?: MessageValues) => string;
+
+const messages: Record<string, [string, string]> = {
   "Лис": ["Түлкі", "Fox"],
   "Мишка": ["Қонжық", "Bear"],
   "Пингвин": ["Пингвин", "Penguin"],
@@ -244,7 +248,7 @@ const messages = {
   "Не удалось подключиться к игре. Проверьте интернет и попробуйте ещё раз.": ["Ойынға қосылу мүмкін болмады. Интернетті тексеріп, қайта көріңіз.", "Couldn’t connect to the game. Check your internet connection and try again."],
 };
 
-export function normalizeLanguage(input) {
+export function normalizeLanguage(input: unknown): Language {
   const code = typeof input === 'string' ? input.toLowerCase().split(/[-_]/)[0] : '';
   if (code === 'kk' || code === 'kz') return 'kk';
   return code === 'en' ? 'en' : 'ru';
@@ -255,7 +259,7 @@ const kazakhMonths = [
   'шілде', 'тамыз', 'қыркүйек', 'қазан', 'қараша', 'желтоқсан',
 ];
 
-export function formatGameDate(locale, iso, day) {
+export function formatGameDate(locale: Language, iso: string, day?: string | null) {
   const language = normalizeLanguage(locale);
   const date = new Date(day ? day + 'T00:00:00Z' : iso);
   if (language === 'kk') {
@@ -266,9 +270,9 @@ export function formatGameDate(locale, iso, day) {
   return new Intl.DateTimeFormat(language, { day: 'numeric', month: 'long', timeZone: day ? 'UTC' : undefined }).format(date);
 }
 
-export function translate(locale, text, values) {
+export function translate(locale: unknown, text: string, values?: MessageValues) {
   const language = normalizeLanguage(locale);
   const options = Object.hasOwn(messages, text) ? messages[text] : undefined;
   const message = language === 'ru' ? text : options?.[language === 'kk' ? 0 : 1] ?? text;
-  return values ? message.replace(/\{(\w+)\}/g, (match, name) => values[name] ?? match) : message;
+  return values ? message.replace(/\{(\w+)\}/g, (match, name) => String(values[name] ?? match)) : message;
 }

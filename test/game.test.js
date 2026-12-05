@@ -98,6 +98,16 @@ test('invited players can complete an anonymous exchange with the organizer', as
     assert.deepEqual((await request('/profile', host.token)).avatar, avatar);
   }
   assert.equal((await request('/profile', host.token)).wishlist.items[0].photo, photo);
+  const avatar = { hero: 'fox', color: 'gold', accessory: 'glasses' };
+  await Promise.all([
+    request('/profile', host.token, 'PATCH', { name: host.player.name, avatar }),
+    request('/profile/wishlist', host.token, 'PUT', { ...hostWishlist, avoid: 'Без книг' }),
+  ]);
+  const summary = await request('/profile?summary=1', host.token);
+  assert.deepEqual(summary.avatar, avatar);
+  assert.equal(Object.hasOwn(summary, 'wishlist'), false);
+  assert.deepEqual((await request('/profile', host.token)).wishlist.items.map(({ photo }) => photo), [photo]);
+  assert.equal((await request('/profile', host.token)).wishlist.avoid, 'Без книг');
   assert.equal((await request(path + '/wishlist', host.token)).items[0].photo, photo);
   await request(path + '/wishlist', host.token, 'PUT', {
     items: [{ title: 'Неподходящий формат', photo: 'data:image/svg+xml;base64,PHN2Zz4=' }],
@@ -135,8 +145,16 @@ test('invited players can complete an anonymous exchange with the organizer', as
   assert.equal(messages[0].mine, false);
   assert.equal(messages[0].text, 'Подойдёт в мягкой обложке?');
   assert.deepEqual(Object.keys(messages[0]).sort(), ['id', 'mine', 'sentAt', 'text']);
+  const chatSync = path + '/chat?side=receiving&sync=1';
+  const after = chatSync + '&after=' + messages[0].id;
+  assert.deepEqual(await request(chatSync, recipient.token), { canSend: true, messages });
+  assert.deepEqual(await request(after, recipient.token), { canSend: true, messages: [] });
+  await request(chatSync + '&after=-1', recipient.token, 'GET', undefined, 400);
   await request(path + '/chat?side=receiving', recipient.token, 'POST', { text: 'Да!' });
   assert.equal((await request(path + '/chat?side=giving', host.token))[1].text, 'Да!');
+  const delta = await request(after, recipient.token);
+  assert.equal(delta.canSend, true);
+  assert.deepEqual(delta.messages.map(({ mine, text }) => ({ mine, text })), [{ mine: true, text: 'Да!' }]);
   assert.equal((await request(path + '/chat?side=receiving', host.token)).length, 0);
   await request(path + '/chat?side=receiving', outsider.token, 'GET', undefined, 404);
 
@@ -153,6 +171,7 @@ test('invited players can complete an anonymous exchange with the organizer', as
   await request('/profile', host.token, 'GET', undefined, 401);
   assert.equal((await request(path + '/gift', recipient.token)).hasSanta, false);
   assert.deepEqual(await request(path + '/chat?side=receiving', recipient.token), []);
+  assert.deepEqual(await request(after, recipient.token), { canSend: false, messages: [] });
   const santa = players[gifts.findIndex((gift) => gift.recipient.id === host.player.id)];
   const deletedGift = await request(path + '/gift', santa.token);
   assert.equal(deletedGift.recipient.name, 'Игрок удалён');
