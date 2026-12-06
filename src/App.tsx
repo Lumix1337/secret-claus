@@ -5,6 +5,7 @@ import { useAppearance } from './useAppearance';
 import { useGame } from './useGame';
 import type { View } from './types';
 import { Icon, type IconName } from './components/Icon';
+import { Garland } from './components/Garland';
 import { Snow } from './components/Snow';
 import { Avatar, Brand, Button, SantaLogo, Splash } from './components/ui';
 import { RoomsPage, RoomPage } from './components/GamePages';
@@ -128,6 +129,7 @@ export function App() {
   }, [language]);
 
   return <Locale.Provider value={language}>
+    <Garland />
     <Snow enabled={appearance.snow} theme={appearance.theme} />
     {loading ? <Splash /> : me && !failure ? <Shell game={game} appearance={appearance} /> : <SignIn game={game} />}
     {game.state.modal && <Suspense fallback={null}><ModalView game={game} /></Suspense>}

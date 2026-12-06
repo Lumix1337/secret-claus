@@ -88,7 +88,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; min-width: 300px; min-height: 100vh; background: radial-gradient(ellipse at 82% 0%, #1a3e3e 0%, var(--bg) 62%); }
+body { position: relative; margin: 0; min-width: 300px; min-height: 100vh; background: radial-gradient(ellipse at 82% 0%, #1a3e3e 0%, var(--bg) 62%); }
 h1, h2, h3, p { margin: 0; }
 h1 { font-family: var(--display); font-weight: 700; font-size: clamp(2.5rem, 5vw, 4rem); letter-spacing: -.025em; line-height: 1; }
 h2 { font-weight: 650; font-size: 1.12rem; letter-spacing: -.025em; }
@@ -100,6 +100,46 @@ a { color: var(--accent); }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
 .icon { display: block; width: 1.22em; height: 1.22em; flex: 0 0 auto; }
 #snow { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+.garland {
+  --garland-wire: rgba(244, 232, 207, 0.22);
+  --garland-cap: #2f4d4b;
+  --garland-1: #ffe09e;
+  --garland-2: #ffab76;
+  --garland-3: #ff7e74;
+  --garland-4: #9ee8cf;
+  --garland-halo-min: 0.14;
+  --garland-halo-max: 0.44;
+  position: absolute; top: env(safe-area-inset-top, 0px); left: 0; right: 0; height: 58px;
+  display: flex; overflow: hidden; pointer-events: none; z-index: 2;
+  opacity: .94;
+}
+.garland-swag { flex: 0 0 260px; width: 260px; height: 58px; overflow: visible; }
+.garland-wire { stroke: var(--garland-wire); stroke-width: 1.4; stroke-linecap: round; }
+.garland-cap { fill: var(--garland-cap); }
+.garland-glass { fill: var(--bulb-color); filter: drop-shadow(0 0 6px var(--bulb-color)); }
+.garland-halo {
+  fill: var(--bulb-color); opacity: var(--garland-halo-max); filter: blur(8px);
+  transform-box: fill-box; transform-origin: center;
+}
+.garland-shine { fill: #fff; opacity: .55; }
+.garland-bulb.tone-1 { --bulb-color: var(--garland-1); }
+.garland-bulb.tone-2 { --bulb-color: var(--garland-2); }
+.garland-bulb.tone-3 { --bulb-color: var(--garland-3); }
+.garland-bulb.tone-4 { --bulb-color: var(--garland-4); }
+.garland-bulb.twinkle-1 { --garland-dur: 5.8s; --garland-delay: 0s; }
+.garland-bulb.twinkle-2 { --garland-dur: 7.2s; --garland-delay: -1.9s; }
+.garland-bulb.twinkle-3 { --garland-dur: 6.4s; --garland-delay: -3.7s; }
+.garland-bulb.twinkle-4 { --garland-dur: 8.1s; --garland-delay: -5.1s; }
+.garland-bulb .garland-glass { animation: garland-bulb-breathe var(--garland-dur) var(--garland-delay) cubic-bezier(.45, .05, .55, .95) infinite; }
+.garland-bulb .garland-halo { animation: garland-halo-breathe var(--garland-dur) var(--garland-delay) cubic-bezier(.45, .05, .55, .95) infinite; }
+@keyframes garland-bulb-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .72; }
+}
+@keyframes garland-halo-breathe {
+  0%, 100% { opacity: var(--garland-halo-max); transform: scale(1.14); }
+  50% { opacity: var(--garland-halo-min); transform: scale(.82); }
+}
 
 .shell { min-height: 100vh; display: grid; grid-template-columns: 216px minmax(0, 1fr); }
 .sidebar { position: sticky; z-index: 3; top: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; padding: 22px 14px 18px; background: var(--side); border-right: 1px solid var(--line); }
@@ -137,7 +177,7 @@ a { color: var(--accent); }
 .demo-pill, .stage { display: inline-flex; align-items: center; gap: 7px; border: 0; background: var(--soft-tint); color: #f0dfbf; border-radius: 60px; padding: 5px 11px; white-space: nowrap; font-size: .74rem; font-weight: 620; }
 .demo-pill { color: var(--muted); }
 .demo-pill i { width: 6px; height: 6px; background: var(--accent); border-radius: 50%; }
-.content { max-width: 1290px; margin: auto; padding: 30px clamp(18px, 3vw, 44px) 55px; }
+.content { max-width: 1290px; margin: auto; padding: 42px clamp(18px, 3vw, 44px) 55px; }
 
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 41px; text-decoration: none; font-weight: 690; font-size: .85rem; line-height: 1.25; padding: 9px 14px; border-radius: 10px; border: 1px solid transparent; transition: background .16s, border-color .16s, transform .14s; }
 .primary { color: var(--on-accent); background: var(--accent); }
@@ -588,6 +628,17 @@ textarea { resize: vertical; }
 #toast.shown { transform: translate(-50%, 0); opacity: 1; }
 
 [data-theme="red-white"] body { background: var(--bg); }
+[data-theme="red-white"] .garland {
+  --garland-wire: rgba(113, 40, 48, 0.22);
+  --garland-cap: #694548;
+  --garland-1: #d42f45;
+  --garland-2: #e7a034;
+  --garland-3: #2f856c;
+  --garland-4: #ee6f57;
+  --garland-halo-min: 0.1;
+  --garland-halo-max: 0.3;
+  opacity: .9;
+}
 [data-theme="red-white"] .brand-mark {
   --logo-ink: #3b2022;
   --logo-hat: #c6283d;
@@ -674,7 +725,9 @@ textarea { resize: vertical; }
   .sidebar nav { width: min(100%, 560px); margin: 0 auto; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
   .nav-button { padding: 5px 1px; gap: 3px; flex-direction: column; justify-content: center; text-align: center; font-size: .72rem; line-height: 1.2; min-width: 0; min-height: 54px; }
   .nav-icon { width: 23px; height: 23px; font-size: 16px; }
-  .content { padding: calc(15px + env(safe-area-inset-top)) 14px calc(83px + env(safe-area-inset-bottom)); }
+  .content { padding: calc(34px + env(safe-area-inset-top)) 14px calc(83px + env(safe-area-inset-bottom)); }
+  .garland { height: 48px; }
+  .garland-swag { flex-basis: 215px; width: 215px; height: 48px; }
   #toast { bottom: calc(73px + env(safe-area-inset-bottom)); }
   .hero { min-height: 225px; }
   .hero-copy { padding: 20px; width: min(80%, 400px); }
@@ -724,5 +777,5 @@ textarea { resize: vertical; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
-  .lollipop-candy, .is-opening > *, .is-revealing .gift-support, .reveal-hero.is-animating .reveal-santa-card, .reveal-pairs.is-animating .reveal-pair { animation: none !important; }
+  .lollipop-candy, .is-opening > *, .is-revealing .gift-support, .reveal-hero.is-animating .reveal-santa-card, .reveal-pairs.is-animating .reveal-pair, .garland-bulb .garland-glass, .garland-bulb .garland-halo { animation: none !important; }
 }
