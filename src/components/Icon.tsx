@@ -22,6 +22,7 @@ const glyphs = {
   sparkles: <><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/><path d="M19 3v3m-1.5-1.5h3M5 17v3m-1.5-1.5h3"/></>,
   heart: <><path d="M12 20s-7-4.4-9-8.8C1.6 8 3.6 4.8 7 4.8c2 0 3.6 1.1 5 2.8 1.4-1.7 3-2.8 5-2.8 3.4 0 5.4 3.2 4 6.4-2 4.4-9 8.8-9 8.8Z"/></>,
   share: <><path d="M12 15V4m0 0-4 4m4-4 4 4"/><path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></>,
+  music: <><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></>,
 };
 
 export type IconName = keyof typeof glyphs;

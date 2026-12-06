@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import type { TelegramWebApp } from './telegram-webapp';
+import { lofi } from './lofi';
 
 const themeKey = 'santa.theme';
 const snowKey = 'santa.snow';
@@ -26,6 +27,7 @@ function opaqueColor(styles: CSSStyleDeclaration, property: string, context: Can
 export function useAppearance(telegram?: TelegramWebApp) {
   const [theme, setTheme] = useState(readTheme);
   const [snow, setSnow] = useState(readSnow);
+  const [music, setMusic] = useState(false);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -53,11 +55,12 @@ export function useAppearance(telegram?: TelegramWebApp) {
     return () => {
       window.removeEventListener('storage', sync);
       motion.removeEventListener('change', syncMotion);
+      lofi.stop();
     };
   }, []);
 
   return {
-    theme, snow,
+    theme, snow, music,
     changeTheme(value: Theme) {
       localStorage.setItem(themeKey, value);
       setTheme(value);
@@ -65,6 +68,15 @@ export function useAppearance(telegram?: TelegramWebApp) {
     changeSnow(value: boolean) {
       localStorage.setItem(snowKey, value ? 'on' : 'off');
       setSnow(value);
+    },
+    changeMusic(value: boolean) {
+      if (value) {
+        const started = lofi.start();
+        setMusic(started);
+      } else {
+        lofi.stop();
+        setMusic(false);
+      }
     },
   };
 }

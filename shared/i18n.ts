@@ -138,6 +138,8 @@ const messages: Record<string, [string, string]> = {
   "Красно-белая": ["Қызыл-ақ", "Red & white"],
   "Снег на фоне": ["Фондағы қар", "Background snow"],
   "Настройка сохраняется на этом устройстве.": ["Бұл баптау осы құрылғыда сақталады.", "This setting is saved on this device."],
+  "Lo-fi музыка": ["Lo-fi музыкасы", "Lo-fi music"],
+  "Спокойная зимняя музыка на фоне.": ["Артқы фондағы жайлы қысқы музыка.", "Cozy winter background music."],
   "Уведомления": ["Хабарландырулар", "Notifications"],
   "Жеребьёвка, сообщения и напоминания о вручении.": ["Жеребе, хабарламалар және сыйлық алмасу туралы еске салулар.", "Draw results, messages, and gift exchange reminders."],
   "Включены": ["Қосулы", "Enabled"],

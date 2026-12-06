@@ -183,7 +183,11 @@ a { color: var(--accent); }
 .nav-button:disabled { opacity: .38; cursor: default; }
 .nav-button:not(:disabled):hover, .nav-button[aria-current] { background: #244749; color: var(--text); }
 .nav-button[aria-current] .nav-icon { color: var(--gold); }
-.side-footer { margin-top: auto; padding: 12px 8px 0; }
+.side-footer { margin-top: auto; padding: 12px 0 0; display: grid; gap: 8px; }
+.music-toggle { justify-content: flex-start; }
+.music-toggle.is-playing { background: var(--soft-tint); color: var(--text); }
+.music-toggle.is-playing .nav-icon { color: var(--gold); }
+.music-dot { width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 .main { min-width: 0; }
 .main:focus { outline: none; }
 .demo-pill, .stage { display: inline-flex; align-items: center; gap: 7px; border: 0; background: var(--soft-tint); color: #f0dfbf; border-radius: 60px; padding: 5px 11px; white-space: nowrap; font-size: .74rem; font-weight: 620; }

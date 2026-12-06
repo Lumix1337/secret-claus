@@ -136,6 +136,7 @@ interface SettingsProps {
   busy: boolean;
   theme: Theme;
   snow: boolean;
+  music: boolean;
   notifications: boolean;
   notificationsEnabled: boolean;
   inTelegram: boolean;
@@ -143,6 +144,7 @@ interface SettingsProps {
   onLanguage: (language: Language) => void;
   onTheme: (theme: Theme) => void;
   onSnow: (snow: boolean) => void;
+  onMusic: (music: boolean) => void;
   onDemo: (index: number) => void;
   onNotifications: () => void;
   onToggleNotifications: (enabled: boolean) => void;
@@ -150,7 +152,7 @@ interface SettingsProps {
   onDelete: () => void;
 }
 
-export function SettingsPage({ config, busy, theme, snow, notifications, notificationsEnabled, inTelegram, onBack, onLanguage, onTheme, onSnow, onDemo, onNotifications, onToggleNotifications, onLogout, onDelete }: SettingsProps) {
+export function SettingsPage({ config, busy, theme, snow, music, notifications, notificationsEnabled, inTelegram, onBack, onLanguage, onTheme, onSnow, onMusic, onDemo, onNotifications, onToggleNotifications, onLogout, onDelete }: SettingsProps) {
   const { t } = useText();
   return <>
     <div className="settings-title">
@@ -184,6 +186,18 @@ export function SettingsPage({ config, busy, theme, snow, notifications, notific
           <label className="switch" htmlFor="snow-setting">
             <input id="snow-setting" type="checkbox" role="switch" aria-labelledby="snow-title" aria-describedby="snow-description"
               checked={snow} onChange={(event) => onSnow(event.currentTarget.checked)} />
+            <span aria-hidden="true" />
+          </label>
+        </div>
+        <div className="setting-row">
+          <div className="setting-icon"><Icon name="music" /></div>
+          <div className="setting-copy"><strong id="music-title">{t('Lo-fi музыка')}</strong>
+            <p id="music-description">{t('Спокойная зимняя музыка на фоне.')}</p>
+          </div>
+          <label className="switch" htmlFor="music-setting">
+            <input id="music-setting" type="checkbox" role="switch" data-action="toggle-music"
+              aria-labelledby="music-title" aria-describedby="music-description"
+              checked={music} onChange={(event) => onMusic(event.currentTarget.checked)} />
             <span aria-hidden="true" />
           </label>
         </div>

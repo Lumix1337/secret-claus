@@ -71,9 +71,9 @@ function MainView({ game, appearance }: { game: Game; appearance: Appearance }) 
   if (view === 'profile' && me) return <ProfilePage profile={me} busy={game.busy}
     onCharacter={() => game.showModal({ kind: 'character', profile: me })}
     onSettings={() => void game.view('settings')} />;
-  if (view === 'settings' && config) return <SettingsPage config={config} theme={appearance.theme} snow={appearance.snow} notifications={notifications}
+  if (view === 'settings' && config) return <SettingsPage config={config} theme={appearance.theme} snow={appearance.snow} music={appearance.music} notifications={notifications}
     notificationsEnabled={me?.notificationsEnabled ?? true} inTelegram={Boolean(game.state.telegram?.initData)}
-    busy={game.busy} onBack={() => void game.view('profile')} onLanguage={game.language} onSnow={appearance.changeSnow}
+    busy={game.busy} onBack={() => void game.view('profile')} onLanguage={game.language} onSnow={appearance.changeSnow} onMusic={appearance.changeMusic}
     onTheme={appearance.changeTheme} onDemo={game.demo} onNotifications={game.notifications}
     onToggleNotifications={game.toggleNotifications} onLogout={() => void game.logout()} onDelete={() => game.showModal({ kind: 'delete' })} />;
   if (view === 'rooms' || !room || !me) return <RoomsPage rooms={rooms} busy={game.busy}
@@ -113,7 +113,15 @@ function Shell({ game, appearance }: { game: Game; appearance: Appearance }) {
           {key === 'chat' && game.unread.any && <span className="unread-dot" aria-label={t('Новые сообщения')} />}
         </span><span>{t(label)}</span>
       </button>)}</nav>
-      <div className="side-footer">{config?.demo && <span className="demo-pill"><i /> {t('Локальное демо')}</span>}</div>
+      <div className="side-footer">
+        <button type="button" className={'nav-button music-toggle' + (appearance.music ? ' is-playing' : '')}
+          aria-pressed={appearance.music} onClick={() => appearance.changeMusic(!appearance.music)}>
+          <span className="nav-icon"><Icon name="music" /></span>
+          <span>{t('Lo-fi музыка')}</span>
+          {appearance.music && <span className="music-dot" aria-hidden="true" />}
+        </button>
+        {config?.demo && <span className="demo-pill"><i /> {t('Локальное демо')}</span>}
+      </div>
     </aside>
     <main className="main" tabIndex={-1} ref={main}><div className="content"><MainView game={game} appearance={appearance} /></div></main>
   </div>;
